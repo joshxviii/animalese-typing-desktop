@@ -94,11 +94,14 @@ struct X11Api {
     Display* (*XOpenDisplay)(const char*) = nullptr;
     int (*XCloseDisplay)(Display*) = nullptr;
     int (*XFree)(void*) = nullptr;
+    int (*XConnectionNumber)(Display*) = nullptr;
+    int (*XSync)(Display*, Bool) = nullptr;
 
     Status (*XRecordQueryVersion)(Display*, int*, int*) = nullptr;
     XRecordRange* (*XRecordAllocRange)() = nullptr;
     XRecordContext (*XRecordCreateContext)(Display*, int, XRecordClientSpec*, int, XRecordRange**, int) = nullptr;
-    Status (*XRecordEnableContext)(Display*, XRecordContext, XRecordInterceptProc, XPointer) = nullptr;
+    Status (*XRecordEnableContextAsync)(Display*, XRecordContext, XRecordInterceptProc, XPointer) = nullptr;
+    void (*XRecordProcessReplies)(Display*) = nullptr;
     Status (*XRecordDisableContext)(Display*, XRecordContext) = nullptr;
     Status (*XRecordFreeContext)(Display*, XRecordContext) = nullptr;
     void (*XRecordFreeData)(XRecordInterceptData*) = nullptr;
@@ -118,19 +121,22 @@ struct X11Api {
         XOpenDisplay = reinterpret_cast<Display* (*)(const char*)>(dlsym(libX11, "XOpenDisplay"));
         XCloseDisplay = reinterpret_cast<int (*)(Display*)>(dlsym(libX11, "XCloseDisplay"));
         XFree = reinterpret_cast<int (*)(void*)>(dlsym(libX11, "XFree"));
+        XConnectionNumber = reinterpret_cast<int (*)(Display*)>(dlsym(libX11, "XConnectionNumber"));
+        XSync = reinterpret_cast<int (*)(Display*, Bool)>(dlsym(libX11, "XSync"));
 
         XRecordQueryVersion = reinterpret_cast<Status (*)(Display*, int*, int*)>(dlsym(libXtst, "XRecordQueryVersion"));
         XRecordAllocRange = reinterpret_cast<XRecordRange* (*)()>(dlsym(libXtst, "XRecordAllocRange"));
         XRecordCreateContext = reinterpret_cast<XRecordContext (*)(Display*, int, XRecordClientSpec*, int, XRecordRange**, int)>(dlsym(libXtst, "XRecordCreateContext"));
-        XRecordEnableContext = reinterpret_cast<Status (*)(Display*, XRecordContext, XRecordInterceptProc, XPointer)>(dlsym(libXtst, "XRecordEnableContext"));
+        XRecordEnableContextAsync = reinterpret_cast<Status (*)(Display*, XRecordContext, XRecordInterceptProc, XPointer)>(dlsym(libXtst, "XRecordEnableContextAsync"));
+        XRecordProcessReplies = reinterpret_cast<void (*)(Display*)>(dlsym(libXtst, "XRecordProcessReplies"));
         XRecordDisableContext = reinterpret_cast<Status (*)(Display*, XRecordContext)>(dlsym(libXtst, "XRecordDisableContext"));
         XRecordFreeContext = reinterpret_cast<Status (*)(Display*, XRecordContext)>(dlsym(libXtst, "XRecordFreeContext"));
         XRecordFreeData = reinterpret_cast<void (*)(XRecordInterceptData*)>(dlsym(libXtst, "XRecordFreeData"));
 
-        if (!XOpenDisplay || !XCloseDisplay || !XFree ||
+        if (!XOpenDisplay || !XCloseDisplay || !XFree || !XConnectionNumber || !XSync ||
             !XRecordQueryVersion || !XRecordAllocRange || !XRecordCreateContext ||
-            !XRecordEnableContext || !XRecordDisableContext || !XRecordFreeContext ||
-            !XRecordFreeData) {
+            !XRecordEnableContextAsync || !XRecordProcessReplies ||
+            !XRecordDisableContext || !XRecordFreeContext || !XRecordFreeData) {
             unload();
             return false;
         }
@@ -149,10 +155,13 @@ struct X11Api {
         XOpenDisplay = nullptr;
         XCloseDisplay = nullptr;
         XFree = nullptr;
+        XConnectionNumber = nullptr;
+        XSync = nullptr;
         XRecordQueryVersion = nullptr;
         XRecordAllocRange = nullptr;
         XRecordCreateContext = nullptr;
-        XRecordEnableContext = nullptr;
+        XRecordEnableContextAsync = nullptr;
+        XRecordProcessReplies = nullptr;
         XRecordDisableContext = nullptr;
         XRecordFreeContext = nullptr;
         XRecordFreeData = nullptr;
@@ -167,9 +176,7 @@ X11Api x11;
 //#endregion
 
 //#region X11 Backend
-Display* dpy = nullptr;
-XRecordContext context = 0;
-volatile bool running = true;
+volatile sig_atomic_t running = 1;
 
 void x11Callback(XPointer, XRecordInterceptData* data) {
     if (!running) {
@@ -211,41 +218,79 @@ bool runX11Backend() {
         return false;
     }
 
-    dpy = x11.XOpenDisplay(nullptr);
-    if (!dpy) return false;
+    Display* controlDpy = x11.XOpenDisplay(nullptr);
+    if (!controlDpy) return false;
+
+    Display* dataDpy = x11.XOpenDisplay(nullptr);
+    if (!dataDpy) {
+        x11.XCloseDisplay(controlDpy);
+        return false;
+    }
 
     int major = 0, minor = 0;
-    if (!x11.XRecordQueryVersion(dpy, &major, &minor)) {
-        x11.XCloseDisplay(dpy);
-        dpy = nullptr;
+    if (!x11.XRecordQueryVersion(controlDpy, &major, &minor)) {
+        x11.XCloseDisplay(dataDpy);
+        x11.XCloseDisplay(controlDpy);
         return false;
     }
 
     XRecordRange* range = x11.XRecordAllocRange();
     if (!range) {
-        x11.XCloseDisplay(dpy);
-        dpy = nullptr;
+        x11.XCloseDisplay(dataDpy);
+        x11.XCloseDisplay(controlDpy);
         return false;
     }
     range->device_events.first = kX11KeyPress;
     range->device_events.last = kX11KeyRelease;
 
     XRecordClientSpec clients = kXRecordAllClients;
-    context = x11.XRecordCreateContext(dpy, 0, &clients, 1, &range, 1);
+    XRecordContext context = x11.XRecordCreateContext(controlDpy, 0, &clients, 1, &range, 1);
     x11.XFree(range);
     if (!context) {
-        x11.XCloseDisplay(dpy);
-        dpy = nullptr;
+        x11.XCloseDisplay(dataDpy);
+        x11.XCloseDisplay(controlDpy);
         return false;
     }
 
-    x11.XRecordEnableContext(dpy, context, x11Callback, nullptr);
+    // Ensure the X server processes context creation before enabling it on dataDpy.
+    x11.XSync(controlDpy, 0);
 
-    x11.XRecordDisableContext(dpy, context);
-    x11.XRecordFreeContext(dpy, context);
-    context = 0;
-    x11.XCloseDisplay(dpy);
-    dpy = nullptr;
+    if (!x11.XRecordEnableContextAsync(dataDpy, context, x11Callback, nullptr)) {
+        x11.XRecordFreeContext(controlDpy, context);
+        x11.XCloseDisplay(dataDpy);
+        x11.XCloseDisplay(controlDpy);
+        return false;
+    }
+
+    int xfd = x11.XConnectionNumber(dataDpy);
+    bool disconnected = false;
+    while (running) {
+        x11.XRecordProcessReplies(dataDpy);
+        if (!running) break;
+
+        struct pollfd pfd = {};
+        pfd.fd = xfd;
+        pfd.events = POLLIN;
+        int ret = poll(&pfd, 1, 100);
+        if (ret < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (ret > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            disconnected = true;
+            break;
+        }
+    }
+
+    if (!disconnected) {
+        x11.XRecordDisableContext(controlDpy, context);
+        x11.XSync(controlDpy, 0);
+        x11.XRecordProcessReplies(dataDpy);
+        x11.XRecordFreeContext(controlDpy, context);
+        x11.XSync(controlDpy, 0);
+    }
+    x11.XCloseDisplay(dataDpy);
+    x11.XCloseDisplay(controlDpy);
     return true;
 }
 //#endregion
@@ -420,10 +465,16 @@ bool runEvdevBackend() {
 
 //#region Signal Handling
 void signalHandler(int) {
-    running = false;
-    if (context && dpy && x11.XRecordDisableContext) {
-        x11.XRecordDisableContext(dpy, context);
-    }
+    running = 0;
+}
+
+void installSignalHandlers() {
+    struct sigaction sa = {};
+    sa.sa_handler = signalHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // Do not set SA_RESTART so poll() wakes up on SIGINT/SIGTERM
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
 }
 //#endregion
 
@@ -459,31 +510,36 @@ bool canUseX11() {
 //#endregion
 
 int main(int argc, char* argv[]) {
-    signal(SIGINT, signalHandler);
-    signal(SIGTERM, signalHandler);
+    installSignalHandlers();
 
-    // parse arguments for explicit backend selection
-    bool forceX11 = false;
-    bool forceEvdev = false;
+    enum class BackendPreference { Auto, X11, Evdev };
+    BackendPreference pref = BackendPreference::Auto;
+
+    // parse arguments for explicit backend selection (last flag wins)
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--x11") == 0) forceX11 = true;
-        if (strcmp(argv[i], "--evdev") == 0 || strcmp(argv[i], "--wayland") == 0) forceEvdev = true;
+        if (strcmp(argv[i], "--x11") == 0) {
+            pref = BackendPreference::X11;
+        } else if (strcmp(argv[i], "--evdev") == 0 || strcmp(argv[i], "--wayland") == 0) {
+            pref = BackendPreference::Evdev;
+        }
     }
 
-    // determine backend strictly (no hybrid fallback)
-    bool useEvdev;
+    bool useEvdev = false;
 
-    if (forceX11) {
+    if (pref == BackendPreference::X11) {
         std::cerr << "Backend: X11 (forced via --x11)" << std::endl;
         useEvdev = false;
-    } else if (forceEvdev) {
+    } else if (pref == BackendPreference::Evdev) {
         std::cerr << "Backend: evdev (forced via --evdev/--wayland)" << std::endl;
         useEvdev = true;
     } else if (isWaylandSession()) {
         std::cerr << "Backend: evdev (Wayland session detected)" << std::endl;
         useEvdev = true;
+    } else if (canUseX11()) {
+        std::cerr << "Backend: X11 (X11 session detected)" << std::endl;
+        useEvdev = false;
     } else {
-        std::cerr << "Backend: evdev (default)" << std::endl;
+        std::cerr << "Backend: evdev (fallback, X11 unavailable)" << std::endl;
         useEvdev = true;
     }
 
