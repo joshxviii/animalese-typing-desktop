@@ -79,7 +79,7 @@ sudo apt install g++
 sudo usermod -aG input $USER
 ```
 
-Then log out and back in (or restart your computer) for the changes to take effect.
+> **Important:** After adding your user to the `input` group, **reboot your computer (recommended)** or completely log out of your desktop session and log back in for the group permissions to take effect across your Wayland session. Opening a new terminal window is not enough—until you reboot or re-login, the app will not detect your keystrokes or play sounds (you can verify the group is active in your current session by running `id` and checking that `input` is listed).
 
 > **Security Warning:** Adding your user to the `input` group grants read access to all input devices (`/dev/input/*`), including keyboards and mice. This means any application running as your user could potentially read keystrokes (including passwords). Only proceed if you understand and accept this risk. This permission is required for the application to capture global keyboard events on Wayland, as Wayland does not allow applications to listen to global input events by default for security reasons.
 
