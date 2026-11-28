@@ -69,7 +69,7 @@ function initControls() {
     document.getElementById('check_anchor_window').checked = preferences.get('anchor_window');
     document.getElementById('check_hold_repeat').checked = preferences.get('hold_repeat');
     document.querySelectorAll('#apps_table, #apps_toggle').forEach(el => el.setAttribute('disabled', preferences.get('always_active')));
-    document.querySelectorAll('#top-bar').forEach(el => el.setAttribute('hidden', preferences.get('anchor_window')));
+    document.querySelectorAll('#title-bar .window_controls').forEach(el => el.setAttribute('hidden', preferences.get('anchor_window')));
     document.getElementById('check_selected_active').checked = preferences.get('selected_active')
     document.querySelectorAll(`[translation='settings.apps.active'], [translation='settings.apps.inactive']`).forEach(el => el.setAttribute('translation', preferences.get('selected_active')?'settings.apps.active':'settings.apps.inactive'));
     document.getElementById('apps_tbody').setAttribute('inactive', !preferences.get('selected_active'));
@@ -338,7 +338,7 @@ window.api.onRemapSound((remapSound) => {
     const { key, keycode, isCtrlDown, isAltDown, isShiftDown, finalSound, defaultSound } = currentKey;
     const reset = remapSound === defaultSound;// if the key is being mapped to it's default sound, reset and clear the mapping in settings
 
-    const keyAsHotkey = (isCtrlDown?'CommandOrControl+':'') + (isAltDown?'Alt+':'') + (isShiftDown?'Shift+':'') + key;
+    const keyAsHotkey = getKeyAsHotkey(currentKey);
     const currentHotkey = preferences.get('disable_hotkey');
     const isHotkey = currentHotkey === keyAsHotkey;
 
@@ -350,6 +350,10 @@ window.api.onRemapSound((remapSound) => {
     if (remapSound === '#disable_toggle') {
         preferences.set('disable_hotkey', keyAsHotkey);
         return;// Do not save hotkey in remapped_keys. Instead, save it as disable_hotkey.
+    }
+    else if (remapSound === '#no_sound' && isHotkey) {
+        preferences.reset('disable_hotkey');
+        return;// Completely remove hotkey
     }
     
     const remappedKeys = new Map(Object.entries(preferences.get('remapped_keys')));
@@ -377,7 +381,7 @@ function remapStart() {
     
     document.querySelector('.highlighted')?.classList.remove('highlighted');
     
-    const keyAsHotkey = (isCtrlDown?'CommandOrControl+':'') + (isAltDown?'Alt+':'') + (isShiftDown?'Shift+':'') + key;
+    const keyAsHotkey = getKeyAsHotkey(currentKey);
     const currentHotkey = preferences.get('disable_hotkey');
     const isHotkey = currentHotkey === keyAsHotkey;
 

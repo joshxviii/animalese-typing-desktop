@@ -14,7 +14,7 @@ author: joshxviii
 <body>
     <div id="">
         <div id="resize-border"></div>
-        <div class="title-bar">
+        <div id="title-bar">
             <div style="display: flex; gap: 10px;">
                 <!-- <img id="icon" src="assets\images\icon.png" alt="Animalese Typing - Desktop" title="Animalese Typing - Desktop" style="height: 20px;"></img> -->
                 <div id="title" title="Animalese Typing - Desktop">animalese typing</div>
@@ -64,7 +64,7 @@ author: joshxviii
             <div class="catagory">
                 
                 <label translation="settings.anchor_window">
-                    <input type="checkbox" id="check_anchor_window" onchange="window.settings.set('anchor_window', this.checked);document.querySelectorAll('#top-bar').forEach(el => el.setAttribute('hidden', this.checked));"/>
+                    <input type="checkbox" id="check_anchor_window" onchange="window.settings.set('anchor_window', this.checked);document.querySelectorAll('#title-bar .window_controls').forEach(el => el.setAttribute('hidden', this.checked));"/>
                 </label>
 
                 <label translation="settings.startup">
@@ -236,7 +236,7 @@ author: joshxviii
                         </div> -->
                     </div>
                     <!-- NOTES -->
-                    <div class="audio_editor" show="false">
+                    <div class="audio_editor" id="note_editor" show="false">
                         <label class="editor_label" style="display: flex;" translation="note.instrument">
                             <select id="note_instrument">
                                 <option value="girl"       translation="girl">girl</option>
@@ -250,7 +250,6 @@ author: joshxviii
                                 <option value="whistle"    translation="whistle">whistle</option>
                             </select>
                         </label>
-                        <br/>
                         <label class="editor_label" style="display: flex;" translation="note.transpose">
                             <input id="note_transpose" class="editor_slider" type="range" min="-12" max="12" step="1" value="0" defaultValue="0"></input>
                             <input type="text" id="note_transpose_out" class="editor_output" display="int" />

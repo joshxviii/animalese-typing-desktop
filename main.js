@@ -58,8 +58,8 @@ function setDisable(value = true) {
         tray.setToolTip(muted?'Animalese Typing: Disabled':'Animalese Typing');
     }
     if (disabled === value) return;
+    if (value) stopKeyListener(); else startKeyListener();
     disabled = value;
-    if (disabled) stopKeyListener(); else startKeyListener();
 }
 
 if (!gotTheLock) app.quit(); // if another instance is already running then quit
@@ -72,7 +72,7 @@ const defaults = {
     volume: 0.5,
     audio_mode: 0,
     theme: 'default',
-    disable_hotkey: 'F5',
+    disable_hotkey: null,
     anchor_window: true,
     startup_run: false,
     hold_repeat: true,
@@ -104,9 +104,13 @@ ipcMain.on('get-store-data-sync', (e) => {
 ipcMain.handle('store-set', async (e, key, value) => {
     preferences.set(key, value);
     bgwin.webContents.send(`updated-${key}`, value);
-    if (key==='startup_run') updateTrayMenu();
+    if (key==='startup_run') {
+        setRunOnStartup(value);
+        updateTrayMenu();
+    }
     else if(key==='anchor_window') updateWindow();
     else if (key==='disable_hotkey') updateDisableHotkey(value);
+    handlePreferenceSideEffects(key);
 });
 const nonResettable = [
     'lang',
@@ -119,6 +123,7 @@ ipcMain.handle('store-reset', async (e, key) => {// reset a certain key or all s
         preferences.set(key, defaults[key]);
         bgwin.webContents.send(`updated-${key}`, defaults[key]);
         if (key==='disable_hotkey') updateDisableHotkey(defaults[key]);
+        handlePreferenceSideEffects(key);
     }
     else {// reset all
         Object.keys(preferences.store).forEach(key => { if (!nonResettable.includes(key)) preferences.delete(key); });
@@ -130,6 +135,7 @@ ipcMain.handle('store-reset', async (e, key) => {// reset a certain key or all s
                 if (key==='disable_hotkey') updateDisableHotkey(defaults[key]);
             }
         });
+        updateWindowMonitoring({ force: true });
     }
 });
 ipcMain.on('toggle-visibility', (e) => {
@@ -155,7 +161,6 @@ ipcMain.on('get-app-info', (e) => {
         platform: process.platform
     }
 });
-ipcMain.on('set-run-on-startup', (e, value) => setRunOnStartup(value));
 
 var bgwin = null;
 var anchored = true;
@@ -165,21 +170,75 @@ let muted = false;
 var disabled = muted || !preferences.get('always_active');
 let lastFocusedWindow = null;
 let focusedWindows = [];
+let windowMonitoringTimer = null;
+let focusedWindowCheckInFlight = false;
+
+function shouldMonitorFocusedWindow() {
+    // Selected-app mode must keep polling even while disabled by focus so it can detect return.
+    return Boolean(getFocusedWindow) && !muted && !preferences.get('always_active');
+}
+
+function stopWindowMonitoring({ resetFocus = false } = {}) {
+    if (windowMonitoringTimer) {
+        clearInterval(windowMonitoringTimer);
+        windowMonitoringTimer = null;
+    }
+    if (resetFocus) lastFocusedWindow = null;
+}
+
+function startWindowMonitoring({ force = false } = {}) {
+    if (!shouldMonitorFocusedWindow()) {
+        stopWindowMonitoring({ resetFocus: force });
+        return;
+    }
+
+    if (!windowMonitoringTimer) windowMonitoringTimer = setInterval(monitorFocusedWindow, 500);
+
+    if (force) {
+        lastFocusedWindow = null;
+        monitorFocusedWindow();
+    }
+}
+
+function updateWindowMonitoring({ force = false } = {}) {
+    if (muted) {
+        stopWindowMonitoring({ resetFocus: true });
+        setDisable(true);
+        return;
+    }
+
+    if (preferences.get('always_active')) {
+        stopWindowMonitoring({ resetFocus: true });
+        setDisable(false);
+        return;
+    }
+
+    setDisable(true);
+    // Stay conservative until the async focus check proves the current app is allowed.
+    startWindowMonitoring({ force });
+}
+
+function handlePreferenceSideEffects(key) {
+    if (['always_active', 'selected_apps', 'selected_active'].includes(key)) {
+        updateWindowMonitoring({ force: true });
+    }
+}
 
 // check for active window changes and update `lastFocusedWindow` when the window changes
 async function monitorFocusedWindow() {
-    // Skip window monitoring on Linux or if getFocusedWindow is not available
-    if (!getFocusedWindow) return;
+    if (!shouldMonitorFocusedWindow() || focusedWindowCheckInFlight) return;
     
+    focusedWindowCheckInFlight = true;
     try {
         const focusedWindow = await getFocusedWindow();
+        if (!shouldMonitorFocusedWindow()) return;
 
         if (!focusedWindow?.owner?.name) return;// return early if invalid window
 
         const winName = focusedWindow.owner.name
         if (winName === lastFocusedWindow?.owner?.name) return;// return early if the active window hasn't changed.
         
-        const selectedApps = preferences.get('selected_apps');
+        const selectedApps = preferences.get('selected_apps') || [];
 
         // change disable value when focusing in or out of selected-apps.
         setDisable( (preferences.get('selected_active')?!selectedApps.includes(winName):selectedApps.includes(winName)) && 
@@ -189,15 +248,13 @@ async function monitorFocusedWindow() {
         if (!focusedWindows.includes(winName)) {
             focusedWindows.push(winName);
             if (focusedWindows.length > 8) focusedWindows.shift();
-            bgwin.webContents.send('focused-window-changed', focusedWindows);
+            bgwin?.webContents?.send('focused-window-changed', focusedWindows);
         }
     } catch (error) {
         console.debug('Window monitoring error:', error.message);
+    } finally {
+        focusedWindowCheckInFlight = false;
     }
-}
-
-function startWindowMonitoring() {
-    setInterval(monitorFocusedWindow, 500); // check window every .5 seconds
 }
 
 function updateWindow() {
@@ -260,7 +317,7 @@ function setupMainWin() {
     });
 
     bgwin.on('will-move', function () {
-        bgwin.setOpacity(0.6);
+        if(!anchored) bgwin.setOpacity(0.6);
     })
     bgwin.on('moved', function () {
         if(!anchored) bgwin.setOpacity(1.0);
@@ -308,7 +365,7 @@ function createRemapWin() {
         if (input.control && input.shift && input.key.toLowerCase() === 'i') {
             const wc = remapwin.webContents;
             if (wc.isDevToolsOpened()) wc.closeDevTools();
-            else  wc.openDevTools({ mode: 'detach' });
+            else wc.openDevTools({ mode: 'detach' });
             e.preventDefault();
         }
     });
@@ -322,9 +379,7 @@ function updateTrayMenu() {
             accelerator: preferences.get('disable_hotkey'),
             checked: muted,
             click: (menuItem) => { 
-                muted = menuItem.checked;
-                setDisable();
-                if (bgwin) bgwin.webContents.send('muted-changed', muted);
+                setMuted(menuItem.checked);
             }
         },
         {
@@ -337,15 +392,7 @@ function updateTrayMenu() {
             type: 'checkbox',
             checked: preferences.get('startup_run'),
             click: (menuItem) => {
-                const value = menuItem.checked;    
-                const settings = {
-                    openAtLogin: value,
-                    openAsHidden: true,
-                };
-                if (process.platform === 'win32') settings.path = app.isPackaged ? app.getPath('exe') : process.execPath;
-                preferences.set('startup_run', value);
-                bgwin.webContents.send(`updated-startup_run`, value);
-                app.setLoginItemSettings(settings);
+                setRunOnStartup(menuItem.checked);
             }
         },
         { type: 'separator' },
@@ -368,8 +415,7 @@ function createTrayIcon() {
 
     updateTrayMenu();
 
-    // On Windows, clicking shows the window, while on macOS it shows the context menu
-    if (process.platform != 'darwin') tray.on('double-click', (e) => { console.log(e); if(!bgwin.isVisible() || !anchored) toggleVisibility(); });
+    if (process.platform != 'darwin') tray.on('click', () => { if(!bgwin.isVisible() || !anchored) toggleVisibility(); });
     tray.displayBalloon({
         title: "Animalese Typing",
         content: "Animalese Typing is Running!"
@@ -378,22 +424,41 @@ function createTrayIcon() {
 
 function updateDisableHotkey(hotkey) {
     globalShortcut.unregisterAll();
-    globalShortcut.register(hotkey, () => {// TODO: give warning to renderer when hotkey registration fails
+    if(hotkey !== null) globalShortcut.register(hotkey, () => {// TODO: give warning to renderer when hotkey registration fails
         toggleMuted();
     });
+    updateTrayMenu()
 }
 
 function toggleMuted() {
-    muted = !muted;
-    setDisable();
+    setMuted(!muted);
+}
+
+function setMuted(value) {
+    muted = value;
+    updateWindowMonitoring({ force: true });
     updateTrayMenu();
     if (bgwin) bgwin.webContents.send('muted-changed', muted);
+}
+
+// set app to run on startup
+function setRunOnStartup(value) {
+    const settings = {
+        openAtLogin: value,
+        openAsHidden: true,
+    };
+    if (process.platform === 'win32') settings.path = app.isPackaged ? app.getPath('exe') : process.execPath;
+    preferences.set('startup_run', value);
+    bgwin.webContents.send(`updated-startup_run`, value);
+    app.setLoginItemSettings(settings);
 }
 
 //#region KeyListener
 let keyListener;
 
 async function startKeyListener() {
+    if (keyListener) return;
+
     const platform = process.platform;
     let listenerPath;
 
@@ -420,8 +485,9 @@ async function startKeyListener() {
     }
 
     //if (!keyListener) return;
-    keyListener = spawn(listenerPath);
-    keyListener.stdout.on('data', data => {
+    const listener = spawn(listenerPath);
+    keyListener = listener;
+    listener.stdout.on('data', data => {
         const lines = data.toString().split('\n').filter(Boolean);
 
         for (const line of lines) {
@@ -444,7 +510,7 @@ async function startKeyListener() {
             }
         }
     });
-    keyListener.stderr.on('data', data => {
+    listener.stderr.on('data', data => {
         const message = data.toString();
         console.log(`${platform}-listener:`, message);
         
@@ -461,7 +527,7 @@ async function startKeyListener() {
             });
         }
     });
-    keyListener.on('error', (err) => {
+    listener.on('error', (err) => {
         const errorMsg = err && err.message ? err.message : String(err);
         console.error('animalese-listener spawn error:', errorMsg);
         dialog.showMessageBox({
@@ -474,8 +540,9 @@ async function startKeyListener() {
             app.quit();
         });
     });
-    keyListener.on('exit', (code, signal) => {
+    listener.on('exit', (code, signal) => {
         console.error('animalese-listener exited:', code, signal);
+        if (keyListener === listener) keyListener = null;
         // only show alert if exited with error (non-zero code) and not killed by signal
         // if (code !== 0 && code !== null && !signal) {
         //     dialog.showMessageBox({
@@ -500,9 +567,9 @@ function stopKeyListener() {
 }
 
 app.on('ready', () => {
-    startWindowMonitoring();
     setupMainWin();
     createTrayIcon();
+    updateWindowMonitoring({ force: true });
     if (!disabled) startKeyListener();
     if (process.platform === 'darwin') app.dock.hide();
     bgwin.hide();
@@ -513,6 +580,7 @@ app.on('ready', () => {
     });
     powerMonitor.on('resume', () => {
         if (!disabled) startKeyListener();
+        updateWindowMonitoring({ force: true });
     });
 
     updateDisableHotkey(preferences.get('disable_hotkey'));
@@ -528,6 +596,7 @@ app.on('window-all-closed', function () {
 });
 
 app.on('before-quit', () => {
+    stopWindowMonitoring({ resetFocus: true });
     stopKeyListener();
     if (keyListener) {
         keyListener.kill('SIGKILL');
