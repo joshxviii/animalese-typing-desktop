@@ -97,4 +97,38 @@ for (const lang of VOICE_LANGUAGES) {
 
 assert.strictEqual(totalAudioFiles, 80, `Expected 80 total .ogg files, found ${totalAudioFiles}`);
 
-console.log('PASS: voice-sprites, 80 audio files, and all 10 voice layouts verified');
+// 5. Verify editor.html #voice_language contains all 10 options with matching translation keys
+const editorHtml = fs.readFileSync(path.join(ROOT_DIR, 'editor.html'), 'utf8');
+const voiceSelectMatch = editorHtml.match(/<select\s+id="voice_language"[^>]*>([\s\S]*?)<\/select>/);
+assert.ok(voiceSelectMatch, 'Missing #voice_language <select> in editor.html');
+const voiceSelectHtml = voiceSelectMatch[1];
+for (const lang of VOICE_LANGUAGES) {
+    const optionPattern = new RegExp(
+        `<option\\s+value="${lang}"\\s+translation="voice\\.language\\.${lang}"`
+    );
+    assert.ok(
+        optionPattern.test(voiceSelectHtml),
+        `editor.html #voice_language missing option for "${lang}" with translation="voice.language.${lang}"`
+    );
+}
+
+// 6. Verify all 7 assets/lang/*.json files are valid JSON and define non-empty voice.language.<lang> for all 10 languages
+const EXPECTED_UI_LANG_FILES = ['de.json', 'en.json', 'es.json', 'fr.json', 'ja.json', 'ko.json', 'zh_CN.json'];
+const langDir = path.join(ROOT_DIR, 'assets', 'lang');
+const actualLangFiles = fs.readdirSync(langDir).filter((f) => f.endsWith('.json')).sort();
+assert.deepStrictEqual(
+    actualLangFiles,
+    EXPECTED_UI_LANG_FILES,
+    `Expected UI translation files ${EXPECTED_UI_LANG_FILES.join(', ')}, found ${actualLangFiles.join(', ')}`
+);
+
+for (const file of actualLangFiles) {
+    const translations = JSON.parse(fs.readFileSync(path.join(langDir, file), 'utf8'));
+    for (const lang of VOICE_LANGUAGES) {
+        const key = `voice.language.${lang}`;
+        assert.strictEqual(typeof translations[key], 'string', `Missing "${key}" in assets/lang/${file}`);
+        assert.ok(translations[key].trim().length > 0, `Empty "${key}" in assets/lang/${file}`);
+    }
+}
+
+console.log('PASS: voice-sprites, 80 audio files, 10 voice layouts, editor.html, and 7 UI translation files verified');
