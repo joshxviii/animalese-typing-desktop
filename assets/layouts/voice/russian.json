@@ -1,0 +1,58 @@
+[
+    [
+        {"label":"1", "btnType":"s", "sound":"&.1"},
+        {"label":"2", "btnType":"s", "sound":"&.2"},
+        {"label":"3", "btnType":"s", "sound":"&.3"},
+        {"label":"4", "btnType":"s", "sound":"&.4"},
+        {"label":"5", "btnType":"s", "sound":"&.5"},
+        {"label":"6", "btnType":"s", "sound":"&.6"},
+        {"label":"7", "btnType":"s", "sound":"&.7"},
+        {"label":"8", "btnType":"s", "sound":"&.8"},
+        {"label":"9", "btnType":"s", "sound":"&.9"},
+        {"label":"0", "btnType":"s", "sound":"&.0"}
+    ],
+    [
+        {"label":"А", "btnType":"s", "sound":"&.f"},
+        {"label":"Б", "btnType":"s", "sound":"&.ru_b"},
+        {"label":"В", "btnType":"s", "sound":"&.d"},
+        {"label":"Г", "btnType":"s", "sound":"&.u"},
+        {"label":"Д", "btnType":"s", "sound":"&.l"},
+        {"label":"Е", "btnType":"s", "sound":"&.t"},
+        {"label":"Ё", "btnType":"s", "sound":"&.ru_yo"},
+        {"label":"Ж", "btnType":"s", "sound":"&.ru_zh"},
+        {"label":"З", "btnType":"s", "sound":"&.p"},
+        {"label":"И", "btnType":"s", "sound":"&.b"},
+        {"label":"Й", "btnType":"s", "sound":"&.q"}
+    ],
+    [
+        {"label":"К", "btnType":"s", "sound":"&.r"},
+        {"label":"Л", "btnType":"s", "sound":"&.k"},
+        {"label":"М", "btnType":"s", "sound":"&.v"},
+        {"label":"Н", "btnType":"s", "sound":"&.y"},
+        {"label":"О", "btnType":"s", "sound":"&.j"},
+        {"label":"П", "btnType":"s", "sound":"&.g"},
+        {"label":"Р", "btnType":"s", "sound":"&.h"},
+        {"label":"С", "btnType":"s", "sound":"&.c"},
+        {"label":"Т", "btnType":"s", "sound":"&.n"},
+        {"label":"У", "btnType":"s", "sound":"&.e"},
+        {"label":"Ф", "btnType":"s", "sound":"&.a"}
+    ],
+    [
+        {"label":"Х", "btnType":"s", "sound":"&.ru_kh"},
+        {"label":"Ц", "btnType":"s", "sound":"&.w"},
+        {"label":"Ч", "btnType":"s", "sound":"&.x"},
+        {"label":"Ш", "btnType":"s", "sound":"&.i"},
+        {"label":"Щ", "btnType":"s", "sound":"&.o"},
+        {"label":"Ъ", "btnType":"s", "sound":"&.ru_hard"},
+        {"label":"Ы", "btnType":"s", "sound":"&.s"},
+        {"label":"Ь", "btnType":"s", "sound":"&.m"},
+        {"label":"Э", "btnType":"s", "sound":"&.ru_e"},
+        {"label":"Ю", "btnType":"s", "sound":"&.ru_yu"},
+        {"label":"Я", "btnType":"s", "sound":"&.z"}
+    ],
+    [
+        {"label":"OK", "btnType":"s", "sound":"&.ok"},
+        {"label":"GWAH", "btnType":"m", "sound":"&.gwah"},
+        {"label":"DESKA", "btnType":"m", "sound":"&.deska"}
+    ]
+]
