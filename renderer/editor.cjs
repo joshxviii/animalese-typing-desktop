@@ -295,6 +295,16 @@ function openSettings() {
     document.getElementById('focus_out').setAttribute('show', show);
 }
 
+function selectSettingsTab(tabName) {
+    document.querySelectorAll('#settings_tabs .settings_tab').forEach(btn => {
+        btn.setAttribute('active', btn.dataset.tab === tabName ? 'true' : 'false');
+    });
+    document.querySelectorAll('#settings_overlay .settings_panel').forEach(panel => {
+        panel.setAttribute('active', panel.dataset.tab === tabName ? 'true' : 'false');
+    });
+    window.audio.play('sfx.default', { static: true, channel: 2, volume: 0.55 });
+}
+
 function resetSettings() {
     preferences.reset();
     setTimeout( () => {

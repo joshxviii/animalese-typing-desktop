@@ -794,51 +794,151 @@ input[type=text]::placeholder {
 }
 
 #settings_overlay {
-    width: 328px;
-    height: 309px;
+    width: 540px;
+    height: 298px;
     position: absolute;
     background-color: var(--main-bg-color);
-    box-shadow: 0 10px 10px rgba(0, 0, 0, 0.5);
-    border-radius: 8px;
-    padding: 16px;
-    overflow-y: auto;
+    box-shadow: 0 10px 16px rgba(0, 0, 0, 0.35);
+    border-radius: 10px;
+    padding: 12px 16px 10px 16px;
+    overflow: hidden;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    /* align-self: anchor-center; */
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 6px;
+}
+#settings_tabs {
+    display: flex;
+    gap: 6px;
+    background-color: var(--secondary-bg-color);
+    padding: 4px;
+    border-radius: 8px;
+    filter: drop-shadow(0 3px 0px var(--drop-shadow-color));
+}
+.settings_tab {
+    flex: 1;
+    height: 28px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--main-text-color);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    text-transform: capitalize;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    margin: 0;
+    padding: 0 8px;
+    filter: none;
+}
+.settings_tab:hover {
+    background-color: var(--input-bg-color);
+}
+.settings_tab[active="true"] {
+    background-color: var(--accent-color);
+    color: var(--input-highlight-text-color);
+}
+.settings_panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 0;
+    overflow-y: auto;
+}
+.settings_panel[active="false"] {
+    display: none;
+}
+.settings_grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 12px;
-    margin-top: 2px;
+    flex: 1;
+    align-items: stretch;
+}
+.settings_card {
+    background-color: var(--secondary-bg-color);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+}
+.settings_card h3 {
+    margin: 0 0 4px 0;
+    font-size: 13px;
+}
+.settings_field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.settings_checks {
+    justify-content: center;
+    gap: 12px;
+}
+.settings_reset_bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background-color: var(--secondary-bg-color);
+    border-radius: 8px;
+    padding: 8px 12px;
+    gap: 10px;
+}
+.settings_reset_bar p {
+    text-align: left;
+    font-size: 12px;
+}
+.settings_apps_header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background-color: var(--secondary-bg-color);
+    border-radius: 8px;
+    padding: 8px 12px;
 }
 #settings_overlay label {
-    font-size: 14px;
-    color: rgb(from var(--main-text-color) r g b / 0.8);
-    display: inline-block;
+    font-size: 13px;
+    color: rgb(from var(--main-text-color) r g b / 0.85);
+    display: inline-flex;
+    align-items: center;
     align-self: flex-start;
 }
 #settings_overlay label input, .toggle {
-    margin: 0px 7px -2px 7px;
-}
-
-#settings_overlay .catagory {
-    width: 80%;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    align-items: center;
-}
-
-.catagory div, .catagory table {
-    width: 100%;
+    margin: 0px 7px 0px 0px;
 }
 
 #settings_overlay select {
-    width: 150px;
-    height: 25px;
+    width: 100%;
+    height: 26px;
 }
 
 #settings_overlay option {
     color: var(--main-text-color);
+}
+
+#settings_overlay #apps_table {
+    width: 100%;
+    flex: 1;
+    height: auto;
+    min-height: 120px;
+}
+
+#settings_overlay .rad_button_list {
+    background-color: transparent;
+    padding-block: 0;
+    gap: 6px;
+}
+
+#settings_overlay .footer {
+    height: auto;
+    padding-top: 0;
 }
 
 #focus_out {
