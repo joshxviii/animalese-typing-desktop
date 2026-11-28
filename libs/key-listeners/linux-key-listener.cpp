@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
@@ -62,6 +63,35 @@ inline void emitKeyEvent(const char* type, int x11Keycode, bool shift, bool ctrl
               << ",\"ctrl\":" << (ctrl ? "true" : "false")
               << ",\"alt\":" << (alt ? "true" : "false")
               << "}" << std::endl;
+}
+
+std::string jsonEscape(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (unsigned char c : input) {
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+inline void emitErrorEvent(const char* code, const std::string& message) {
+    std::cout << "{\"type\":\"error\",\"code\":\"" << jsonEscape(code ? code : "")
+              << "\",\"message\":\"" << jsonEscape(message) << "\"}" << std::endl;
 }
 //#endregion
 
@@ -245,16 +275,26 @@ void x11Callback(XPointer, XRecordInterceptData* data) {
 
 bool runX11Backend() {
     if (!x11.load()) {
-        std::cerr << "Failed to load libX11.so.6 / libXtst.so.6" << std::endl;
+        const std::string msg = "Failed to load libX11.so.6 / libXtst.so.6 for X11 backend.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
 
     Display* controlDpy = x11.XOpenDisplay(nullptr);
-    if (!controlDpy) return false;
+    if (!controlDpy) {
+        const std::string msg = "Failed to open X11 display.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
+        return false;
+    }
 
     Display* dataDpy = x11.XOpenDisplay(nullptr);
     if (!dataDpy) {
         x11.XCloseDisplay(controlDpy);
+        const std::string msg = "Failed to open X11 data display connection.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
 
@@ -262,6 +302,9 @@ bool runX11Backend() {
     if (!x11.XRecordQueryVersion(controlDpy, &major, &minor)) {
         x11.XCloseDisplay(dataDpy);
         x11.XCloseDisplay(controlDpy);
+        const std::string msg = "X11 RECORD extension is not available on this X server.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
 
@@ -269,6 +312,9 @@ bool runX11Backend() {
     if (!range) {
         x11.XCloseDisplay(dataDpy);
         x11.XCloseDisplay(controlDpy);
+        const std::string msg = "Failed to allocate XRecordRange.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
     range->device_events.first = kX11KeyPress;
@@ -280,6 +326,9 @@ bool runX11Backend() {
     if (!context) {
         x11.XCloseDisplay(dataDpy);
         x11.XCloseDisplay(controlDpy);
+        const std::string msg = "Failed to create X11 XRecord context.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
 
@@ -290,6 +339,9 @@ bool runX11Backend() {
         x11.XRecordFreeContext(controlDpy, context);
         x11.XCloseDisplay(dataDpy);
         x11.XCloseDisplay(controlDpy);
+        const std::string msg = "Failed to enable X11 XRecord context.";
+        std::cerr << msg << std::endl;
+        emitErrorEvent("BACKEND_INIT_FAILED", msg);
         return false;
     }
 
@@ -445,7 +497,7 @@ bool isKeyboard(int fd) {
            testBit(KEY_ENTER, keyBits);
 }
 
-bool tryOpenKeyboard(const std::string& path, std::vector<KeyboardDevice>& kbs) {
+bool tryOpenKeyboard(const std::string& path, std::vector<KeyboardDevice>& kbs, bool* permissionDenied = nullptr) {
     for (const auto& existing : kbs) {
         if (existing.path == path) {
             return false;
@@ -453,7 +505,12 @@ bool tryOpenKeyboard(const std::string& path, std::vector<KeyboardDevice>& kbs) 
     }
 
     int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return false;
+    if (fd < 0) {
+        if (permissionDenied && (errno == EACCES || errno == EPERM)) {
+            *permissionDenied = true;
+        }
+        return false;
+    }
 
     if (!isKeyboard(fd)) {
         close(fd);
@@ -486,16 +543,22 @@ void removeKeyboardAt(size_t idx, std::vector<KeyboardDevice>& kbs) {
 }
 
 // find all keyboard devices in /dev/input/
-std::vector<KeyboardDevice> findAllKeyboards() {
+std::vector<KeyboardDevice> findAllKeyboards(bool& permissionDenied) {
     std::vector<KeyboardDevice> result;
+    permissionDenied = false;
     DIR* dir = opendir("/dev/input");
-    if (!dir) return result;
+    if (!dir) {
+        if (errno == EACCES || errno == EPERM) {
+            permissionDenied = true;
+        }
+        return result;
+    }
 
     struct dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         if (strncmp(entry->d_name, "event", 5) != 0) continue;
         std::string path = std::string("/dev/input/") + entry->d_name;
-        tryOpenKeyboard(path, result);
+        tryOpenKeyboard(path, result, &permissionDenied);
     }
 
     closedir(dir);
@@ -561,10 +624,21 @@ void rebuildPollFds(const std::vector<KeyboardDevice>& kbs, int inotifyFd, std::
 }
 
 bool runEvdevBackend() {
-    keyboards = findAllKeyboards();
+    bool permissionDenied = false;
+    keyboards = findAllKeyboards(permissionDenied);
 
     if (keyboards.empty()) {
-        std::cerr << "No keyboard devices found. Make sure you have permission to read /dev/input/" << std::endl;
+        if (permissionDenied) {
+            const std::string msg =
+                "Permission denied reading /dev/input/. Add your user to the 'input' group "
+                "(sudo usermod -aG input $USER) and log out and back in.";
+            std::cerr << msg << std::endl;
+            emitErrorEvent("PERMISSION_DENIED", msg);
+        } else {
+            const std::string msg = "No keyboard devices found in /dev/input/.";
+            std::cerr << msg << std::endl;
+            emitErrorEvent("NO_DEVICES", msg);
+        }
         return false;
     }
 

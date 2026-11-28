@@ -502,59 +502,102 @@ async function startKeyListener() {
     //if (!keyListener) return;
     const listener = spawn(listenerPath);
     keyListener = listener;
-    listener.stdout.on('data', data => {
-        const lines = data.toString().split('\n').filter(Boolean);
+    listener.stdout.setEncoding('utf8');
+    listener.stderr.setEncoding('utf8');
+    let stdoutBuffer = '';
+    let stderrTail = '';
+    let errorReported = false;
 
-        for (const line of lines) {
-            if (line.toLowerCase().includes('accessibility') || line.toLowerCase().includes('permission')) {
-                bgwin.webContents.send('permission-error', line);
-                continue;
-            }
+    const handleListenerLine = (line) => {
+        if (!line) return;
+        let event = null;
+        if (line.startsWith('{')) {
             try {
-                const event = JSON.parse(line);
-                if (event.type === 'keydown' || event.type === 'keyup') {
-                    if (platform === 'linux' && event.type === 'keydown' && event.keycode === 66 && !bgwinReady && pendingCapsLockSync !== null) {
-                        pendingCapsLockSync = !pendingCapsLockSync;
-                    }
-                    if (bgwin && !bgwin.isDestroyed()) {
-                        bgwin.webContents.send(event.type, {
-                            keycode: event.keycode,
-                            shiftKey: event.shift,
-                            ctrlKey: event.ctrl,
-                            altKey: event.alt,
-                        });
-                    }
-                } else if (event.type === 'capslock' && typeof event.active === 'boolean') {
-                    if (bgwin && !bgwin.isDestroyed() && bgwinReady) {
-                        bgwin.webContents.send('capslock-sync', event.active);
-                        pendingCapsLockSync = null;
-                    } else {
-                        pendingCapsLockSync = event.active;
-                    }
-                }
+                event = JSON.parse(line);
             } catch (err) {
                 console.error(`Invalid JSON from ${platform}:`, line);
+                return;
+            }
+        } else {
+            if (line.toLowerCase().includes('accessibility') || line.toLowerCase().includes('permission')) {
+                if (bgwin && !bgwin.isDestroyed()) {
+                    bgwin.webContents.send('permission-error', line);
+                }
+                return;
+            }
+            console.error(`Invalid JSON from ${platform}:`, line);
+            return;
+        }
+
+        if (event.type === 'keydown' || event.type === 'keyup') {
+            if (platform === 'linux' && event.type === 'keydown' && event.keycode === 66 && !bgwinReady && pendingCapsLockSync !== null) {
+                pendingCapsLockSync = !pendingCapsLockSync;
+            }
+            if (bgwin && !bgwin.isDestroyed()) {
+                bgwin.webContents.send(event.type, {
+                    keycode: event.keycode,
+                    shiftKey: event.shift,
+                    ctrlKey: event.ctrl,
+                    altKey: event.alt,
+                });
+            }
+        } else if (event.type === 'capslock' && typeof event.active === 'boolean') {
+            if (bgwin && !bgwin.isDestroyed() && bgwinReady) {
+                bgwin.webContents.send('capslock-sync', event.active);
+                pendingCapsLockSync = null;
+            } else {
+                pendingCapsLockSync = event.active;
+            }
+        } else if (event.type === 'error') {
+            errorReported = true;
+            const detail = typeof event.message === 'string' && event.message.trim()
+                ? event.message.trim()
+                : 'Key listener backend failed to initialize.';
+            if (event.code === 'PERMISSION_DENIED') {
+                if (bgwin && !bgwin.isDestroyed()) {
+                    bgwin.webContents.send('permission-error', detail);
+                }
+                dialog.showMessageBox({
+                    type: 'warning',
+                    title: 'Animalese Typing — Input Permission Required',
+                    message: 'Cannot capture global keystrokes without input device permissions.',
+                    detail,
+                    buttons: ['OK']
+                });
+            } else {
+                dialog.showMessageBox({
+                    type: 'error',
+                    title: 'Animalese Listener Error',
+                    message: 'Key listener backend failed to initialize',
+                    detail,
+                    buttons: ['OK']
+                });
             }
         }
-    });
-    listener.stderr.on('data', data => {
-        const message = data.toString();
-        console.log(`${platform}-listener:`, message);
-        
-        // detect backend initialization errors on Linux
-        if (platform === 'linux' && message.toLowerCase().includes('error')) {
-            dialog.showMessageBox({
-                type: 'error',
-                title: 'Animalese Listener Error',
-                message: 'Key listener backend failed to initialize',
-                detail: message.trim(),
-                buttons: ['OK']
-            }).then(() => {
-                app.quit();
-            });
+    };
+
+    listener.stdout.on('data', chunk => {
+        stdoutBuffer += chunk;
+        const lines = stdoutBuffer.split('\n');
+        stdoutBuffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+            handleListenerLine(rawLine.trim());
         }
     });
+    listener.stdout.on('end', () => {
+        if (stdoutBuffer.trim()) {
+            handleListenerLine(stdoutBuffer.trim());
+        }
+        stdoutBuffer = '';
+    });
+    listener.stderr.on('data', message => {
+        console.log(`${platform}-listener:`, message);
+        stderrTail = (stderrTail + message).slice(-1024);
+    });
     listener.on('error', (err) => {
+        errorReported = true;
+        if (keyListener === listener) keyListener = null;
         const errorMsg = err && err.message ? err.message : String(err);
         console.error('animalese-listener spawn error:', errorMsg);
         dialog.showMessageBox({
@@ -563,25 +606,23 @@ async function startKeyListener() {
             message: 'Failed to start key listener',
             detail: errorMsg,
             buttons: ['OK']
-        }).then(() => {
-            app.quit();
         });
     });
     listener.on('exit', (code, signal) => {
         console.error('animalese-listener exited:', code, signal);
         if (keyListener === listener) keyListener = null;
-        // only show alert if exited with error (non-zero code) and not killed by signal
-        // if (code !== 0 && code !== null && !signal) {
-        //     dialog.showMessageBox({
-        //         type: 'warning',
-        //         title: 'Animalese Listener',
-        //         message: 'Key listener stopped unexpectedly',
-        //         detail: `Exit code: ${code}`,
-        //         buttons: ['OK']
-        //     }).then(() => {
-        //         app.quit();
-        //     });
-        // }
+    });
+    listener.on('close', (code, signal) => {
+        if (keyListener === listener) keyListener = null;
+        if (platform === 'linux' && code !== 0 && code !== null && !signal && !errorReported) {
+            dialog.showMessageBox({
+                type: 'error',
+                title: 'Animalese Listener Error',
+                message: 'Key listener exited unexpectedly',
+                detail: stderrTail.trim() || `Exit code: ${code}`,
+                buttons: ['OK']
+            });
+        }
     });
 }
 //#endregion
