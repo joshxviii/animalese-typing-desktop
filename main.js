@@ -26,9 +26,16 @@ if (process.platform === 'linux') {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Conditionally import get-windows (not supported on Linux)
+// Conditionally load active-window monitoring (Linux IPC/X11 or @deepfocus/get-windows)
 let getFocusedWindow = null;
-if (process.platform !== 'linux') {
+if (process.platform === 'linux') {
+    try {
+        const { createLinuxFocusedWindowGetter } = await import('./utils/linux-active-window.mjs');
+        getFocusedWindow = createLinuxFocusedWindowGetter();
+    } catch (error) {
+        console.warn('Linux window monitoring not available:', error.message);
+    }
+} else {
     try {
         const getWindowsPkg = await import('@deepfocus/get-windows');
         getFocusedWindow = getWindowsPkg.activeWindow;
