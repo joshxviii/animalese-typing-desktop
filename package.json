@@ -20,7 +20,7 @@
     "build:linux-listener": "${CXX:-g++} -std=c++17 -O2 -o libs/key-listeners/animalese-listener libs/key-listeners/linux-key-listener.cpp -ldl && chmod +x libs/key-listeners/animalese-listener",
     "build:mac": "npm run build:mac-listener && electron-builder --mac -p never",
     "build:win": "npm run build:win-listener && electron-builder --win -p never",
-    "build:linux": "npm run build:linux-listener && electron-builder --linux -p never"
+    "build:linux": "npm run build:linux-listener && electron-builder --linux -p never -c.productName=animalese-typing"
   },
   "build": {
     "icon": "assets/images/icon_256x256.png",
@@ -80,9 +80,11 @@
         "AppImage",
         "deb"
       ],
-      "executableArgs": [
-        "--no-sandbox"
-      ],
+      "executableName": "animalese-typing",
+      "desktop": {
+        "Name": "Animalese Typing",
+        "StartupWMClass": "Animalese Typing"
+      },
       "category": "Utility",
       "icon": "assets/images/linux-icons",
       "extraResources": [
