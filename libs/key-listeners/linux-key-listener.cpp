@@ -393,6 +393,34 @@ void reconcileStuckKeys(KeyboardDevice& kb, const std::vector<KeyboardDevice>& a
     }
 }
 
+void emitInitialCapsLockState(const std::vector<KeyboardDevice>& kbs) {
+    bool foundLedCap = false;
+    bool capsActive = false;
+
+    for (const auto& kb : kbs) {
+        unsigned long evBits[nlongs(EV_MAX + 1)] = {};
+        if (ioctl(kb.fd, EVIOCGBIT(0, sizeof(evBits)), evBits) < 0) continue;
+        if (!testBit(EV_LED, evBits)) continue;
+
+        unsigned long ledCaps[nlongs(LED_MAX + 1)] = {};
+        if (ioctl(kb.fd, EVIOCGBIT(EV_LED, sizeof(ledCaps)), ledCaps) < 0) continue;
+        if (!testBit(LED_CAPSL, ledCaps)) continue;
+
+        unsigned long ledState[nlongs(LED_MAX + 1)] = {};
+        if (ioctl(kb.fd, EVIOCGLED(sizeof(ledState)), ledState) < 0) continue;
+
+        foundLedCap = true;
+        if (testBit(LED_CAPSL, ledState)) {
+            capsActive = true;
+            break;
+        }
+    }
+
+    if (foundLedCap) {
+        std::cout << "{\"type\":\"capslock\",\"active\":" << (capsActive ? "true" : "false") << "}" << std::endl;
+    }
+}
+
 std::string getDeviceName(int fd) {
     char nameBuf[256] = {};
     if (ioctl(fd, EVIOCGNAME(sizeof(nameBuf) - 1), nameBuf) >= 0 && nameBuf[0] != '\0') {
@@ -541,6 +569,7 @@ bool runEvdevBackend() {
     }
 
     std::cerr << "Listening on " << keyboards.size() << " keyboard(s)" << std::endl;
+    emitInitialCapsLockState(keyboards);
 
     int inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (inotifyFd >= 0) {

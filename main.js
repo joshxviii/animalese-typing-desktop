@@ -163,6 +163,8 @@ ipcMain.on('get-app-info', (e) => {
 });
 
 var bgwin = null;
+let bgwinReady = false;
+let pendingCapsLockSync = null;
 var anchored = true;
 var remapwin = null;
 var tray = null;
@@ -294,6 +296,18 @@ function setupMainWin() {
         }
     })
     
+    bgwinReady = false;
+    bgwin.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) bgwinReady = false;
+    });
+    bgwin.webContents.on('dom-ready', () => {
+        bgwinReady = true;
+        if (pendingCapsLockSync !== null && bgwin && !bgwin.isDestroyed()) {
+            bgwin.webContents.send('capslock-sync', pendingCapsLockSync);
+            pendingCapsLockSync = null;
+        }
+    });
+
     bgwin.removeMenu();
     bgwin.loadFile('editor.html');
     bgwin.webContents.send('muted-changed', muted);
@@ -310,6 +324,7 @@ function setupMainWin() {
 
     bgwin.on('closed', function () {
         bgwin = null;
+        bgwinReady = false;
     });
 
     bgwin.on('blur', function () {
@@ -498,12 +513,24 @@ async function startKeyListener() {
             try {
                 const event = JSON.parse(line);
                 if (event.type === 'keydown' || event.type === 'keyup') {
-                    bgwin.webContents.send(event.type, {
-                        keycode: event.keycode,
-                        shiftKey: event.shift,
-                        ctrlKey: event.ctrl,
-                        altKey: event.alt,
-                    });
+                    if (platform === 'linux' && event.type === 'keydown' && event.keycode === 66 && !bgwinReady && pendingCapsLockSync !== null) {
+                        pendingCapsLockSync = !pendingCapsLockSync;
+                    }
+                    if (bgwin && !bgwin.isDestroyed()) {
+                        bgwin.webContents.send(event.type, {
+                            keycode: event.keycode,
+                            shiftKey: event.shift,
+                            ctrlKey: event.ctrl,
+                            altKey: event.alt,
+                        });
+                    }
+                } else if (event.type === 'capslock' && typeof event.active === 'boolean') {
+                    if (bgwin && !bgwin.isDestroyed() && bgwinReady) {
+                        bgwin.webContents.send('capslock-sync', event.active);
+                        pendingCapsLockSync = null;
+                    } else {
+                        pendingCapsLockSync = event.active;
+                    }
                 }
             } catch (err) {
                 console.error(`Invalid JSON from ${platform}:`, line);
@@ -560,6 +587,7 @@ async function startKeyListener() {
 //#endregion
 
 function stopKeyListener() {
+    pendingCapsLockSync = null;
     if (keyListener) {
         keyListener.kill();
         keyListener = null;
