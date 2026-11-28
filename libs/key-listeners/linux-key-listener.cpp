@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <string>
 #include <csignal>
+#include <cstdint>
+#include <unordered_set>
 #include <vector>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -26,6 +28,37 @@ constexpr size_t nlongs(size_t bits) {
 
 inline bool testBit(size_t bit, const unsigned long* array) {
     return (array[bit / kBitsPerLong] & (1UL << (bit % kBitsPerLong))) != 0;
+}
+
+// X11 keycodes are 8-bit values in [8, 255], corresponding to evdev codes [0, 247].
+// Filtering to [1, 247] also excludes BTN_* mouse/gamepad codes (>= 0x100) on combo devices.
+constexpr uint16_t kMaxKeyboardEvdevCode = 247;
+
+inline bool isModifierOrLockKey(uint16_t code) {
+    switch (code) {
+        case KEY_LEFTSHIFT:
+        case KEY_RIGHTSHIFT:
+        case KEY_LEFTCTRL:
+        case KEY_RIGHTCTRL:
+        case KEY_LEFTALT:
+        case KEY_RIGHTALT:
+        case KEY_LEFTMETA:
+        case KEY_RIGHTMETA:
+        case KEY_CAPSLOCK:
+        case KEY_NUMLOCK:
+        case KEY_SCROLLLOCK:
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline void emitKeyEvent(const char* type, int x11Keycode, bool shift, bool ctrl, bool alt) {
+    std::cout << "{\"type\":\"" << type << "\",\"keycode\":" << x11Keycode
+              << ",\"shift\":" << (shift ? "true" : "false")
+              << ",\"ctrl\":" << (ctrl ? "true" : "false")
+              << ",\"alt\":" << (alt ? "true" : "false")
+              << "}" << std::endl;
 }
 //#endregion
 
@@ -202,11 +235,7 @@ void x11Callback(XPointer, XRecordInterceptData* data) {
     bool alt = (state & kX11Mod1Mask) != 0;
 
     const char* t = (type == kX11KeyPress) ? "keydown" : "keyup";
-    std::cout << "{\"type\":\"" << t << "\",\"keycode\":" << keycode
-              << ",\"shift\":" << (shift ? "true" : "false")
-              << ",\"ctrl\":" << (ctrl ? "true" : "false")
-              << ",\"alt\":" << (alt ? "true" : "false")
-              << "}" << std::endl;
+    emitKeyEvent(t, keycode, shift, ctrl, alt);
 
     x11.XRecordFreeData(data);
 }
@@ -299,9 +328,67 @@ struct KeyboardDevice {
     int fd;
     std::string path;
     std::string name;
+    std::unordered_set<uint16_t> pressedKeys;
 };
 
 std::vector<KeyboardDevice> keyboards;
+
+void syncInitialKeyState(KeyboardDevice& kb) {
+    unsigned long keyState[nlongs(KEY_MAX + 1)] = {};
+    if (ioctl(kb.fd, EVIOCGKEY(sizeof(keyState)), keyState) < 0) {
+        return;
+    }
+    for (uint16_t code = 1; code <= kMaxKeyboardEvdevCode; code++) {
+        if (testBit(code, keyState)) {
+            kb.pressedKeys.insert(code);
+        }
+    }
+}
+
+void computeModifiers(const std::vector<KeyboardDevice>& kbs, bool& shift, bool& ctrl, bool& alt) {
+    shift = false;
+    ctrl = false;
+    alt = false;
+    for (const auto& kb : kbs) {
+        if (kb.pressedKeys.count(KEY_LEFTSHIFT) || kb.pressedKeys.count(KEY_RIGHTSHIFT)) {
+            shift = true;
+        }
+        if (kb.pressedKeys.count(KEY_LEFTCTRL) || kb.pressedKeys.count(KEY_RIGHTCTRL)) {
+            ctrl = true;
+        }
+        if (kb.pressedKeys.count(KEY_LEFTALT) || kb.pressedKeys.count(KEY_RIGHTALT)) {
+            alt = true;
+        }
+    }
+}
+
+void reconcileStuckKeys(KeyboardDevice& kb, const std::vector<KeyboardDevice>& allKbs) {
+    if (kb.pressedKeys.empty()) return;
+
+    unsigned long keyState[nlongs(KEY_MAX + 1)] = {};
+    if (ioctl(kb.fd, EVIOCGKEY(sizeof(keyState)), keyState) < 0) {
+        return;
+    }
+
+    std::vector<uint16_t> stuckKeys;
+    for (uint16_t code : kb.pressedKeys) {
+        if (!testBit(code, keyState)) {
+            stuckKeys.push_back(code);
+        }
+    }
+
+    if (stuckKeys.empty()) return;
+
+    for (uint16_t code : stuckKeys) {
+        kb.pressedKeys.erase(code);
+    }
+
+    bool shift = false, ctrl = false, alt = false;
+    computeModifiers(allKbs, shift, ctrl, alt);
+    for (uint16_t code : stuckKeys) {
+        emitKeyEvent("keyup", evdevToX11Keycode(code), shift, ctrl, alt);
+    }
+}
 
 std::string getDeviceName(int fd) {
     char nameBuf[256] = {};
@@ -344,7 +431,9 @@ std::vector<KeyboardDevice> findAllKeyboards() {
         if (isKeyboard(fd)) {
             std::string name = getDeviceName(fd);
             std::cerr << "Found keyboard: " << path << " (" << name << ")" << std::endl;
-            result.push_back({fd, path, name});
+            KeyboardDevice kb{fd, path, name, {}};
+            syncInitialKeyState(kb);
+            result.push_back(std::move(kb));
         } else {
             close(fd);
         }
@@ -372,9 +461,6 @@ bool runEvdevBackend() {
         fds[i].revents = 0;
     }
 
-    // track modifier state (global across all keyboards)
-    bool shift = false, ctrl = false, alt = false;
-
     while (running) {
         int ret = poll(fds.data(), fds.size(), 100); // 100ms timeout
         if (ret < 0) {
@@ -386,6 +472,7 @@ bool runEvdevBackend() {
         for (size_t i = 0; i < keyboards.size(); i++) {
             if (!(fds[i].revents & POLLIN)) continue;
 
+            bool hadKeyActivity = false;
             struct input_event events[64];
             while (true) {
                 ssize_t bytes = read(keyboards[i].fd, events, sizeof(events));
@@ -400,30 +487,34 @@ bool runEvdevBackend() {
                 for (size_t j = 0; j < count; j++) {
                     const struct input_event& ev = events[j];
                     if (ev.type != EV_KEY) continue;
+                    if (ev.code == 0 || ev.code > kMaxKeyboardEvdevCode) continue;
 
-                    // update modifier state
-                    if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
-                        shift = (ev.value != 0);
-                    }
-                    if (ev.code == KEY_LEFTCTRL || ev.code == KEY_RIGHTCTRL) {
-                        ctrl = (ev.value != 0);
-                    }
-                    if (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) {
-                        alt = (ev.value != 0);
-                    }
+                    hadKeyActivity = true;
 
                     // ev.value: 0 = release, 1 = press, 2 = repeat
-                    if (ev.value == 0 || ev.value == 1) {
-                        const char* t = (ev.value == 1) ? "keydown" : "keyup";
-                        int x11Keycode = evdevToX11Keycode(ev.code);
-
-                        std::cout << "{\"type\":\"" << t << "\",\"keycode\":" << x11Keycode
-                                  << ",\"shift\":" << (shift ? "true" : "false")
-                                  << ",\"ctrl\":" << (ctrl ? "true" : "false")
-                                  << ",\"alt\":" << (alt ? "true" : "false")
-                                  << "}" << std::endl;
+                    if (ev.value == 1) {
+                        keyboards[i].pressedKeys.insert(ev.code);
+                        bool shift = false, ctrl = false, alt = false;
+                        computeModifiers(keyboards, shift, ctrl, alt);
+                        emitKeyEvent("keydown", evdevToX11Keycode(ev.code), shift, ctrl, alt);
+                    } else if (ev.value == 0) {
+                        keyboards[i].pressedKeys.erase(ev.code);
+                        bool shift = false, ctrl = false, alt = false;
+                        computeModifiers(keyboards, shift, ctrl, alt);
+                        emitKeyEvent("keyup", evdevToX11Keycode(ev.code), shift, ctrl, alt);
+                    } else if (ev.value == 2) {
+                        keyboards[i].pressedKeys.insert(ev.code);
+                        if (!isModifierOrLockKey(ev.code)) {
+                            bool shift = false, ctrl = false, alt = false;
+                            computeModifiers(keyboards, shift, ctrl, alt);
+                            emitKeyEvent("keydown", evdevToX11Keycode(ev.code), shift, ctrl, alt);
+                        }
                     }
                 }
+            }
+
+            if (hadKeyActivity) {
+                reconcileStuckKeys(keyboards[i], keyboards);
             }
         }
     }
