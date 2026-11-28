@@ -1,0 +1,103 @@
+[
+    [
+        {"label":"1", "btnType":"s", "sound":"&.1"},
+        {"label":"2", "btnType":"s", "sound":"&.2"},
+        {"label":"3", "btnType":"s", "sound":"&.3"},
+        {"label":"4", "btnType":"s", "sound":"&.4"},
+        {"label":"5", "btnType":"s", "sound":"&.5"},
+        {"label":"6", "btnType":"s", "sound":"&.6"},
+        {"label":"7", "btnType":"s", "sound":"&.7"},
+        {"label":"8", "btnType":"s", "sound":"&.8"},
+        {"label":"9", "btnType":"s", "sound":"&.9"},
+        {"label":"0", "btnType":"s", "sound":"&.0"}
+    ],
+    [
+        {"label":"あ", "btnType":"s", "sound":"&.kana_a"},
+        {"label":"い", "btnType":"s", "sound":"&.kana_i"},
+        {"label":"う", "btnType":"s", "sound":"&.kana_u"},
+        {"label":"え", "btnType":"s", "sound":"&.kana_e"},
+        {"label":"お", "btnType":"s", "sound":"&.kana_o"},
+        {"label":"か", "btnType":"s", "sound":"&.kana_ka"},
+        {"label":"き", "btnType":"s", "sound":"&.kana_ki"},
+        {"label":"く", "btnType":"s", "sound":"&.kana_ku"},
+        {"label":"け", "btnType":"s", "sound":"&.kana_ke"},
+        {"label":"こ", "btnType":"s", "sound":"&.kana_ko"}
+    ],
+    [
+        {"label":"さ", "btnType":"s", "sound":"&.kana_sa"},
+        {"label":"し", "btnType":"s", "sound":"&.kana_si"},
+        {"label":"す", "btnType":"s", "sound":"&.kana_su"},
+        {"label":"せ", "btnType":"s", "sound":"&.kana_se"},
+        {"label":"そ", "btnType":"s", "sound":"&.kana_so"},
+        {"label":"た", "btnType":"s", "sound":"&.kana_ta"},
+        {"label":"ち", "btnType":"s", "sound":"&.kana_chi"},
+        {"label":"つ", "btnType":"s", "sound":"&.kana_tsu"},
+        {"label":"て", "btnType":"s", "sound":"&.kana_te"},
+        {"label":"と", "btnType":"s", "sound":"&.kana_to"}
+    ],
+    [
+        {"label":"な", "btnType":"s", "sound":"&.kana_na"},
+        {"label":"に", "btnType":"s", "sound":"&.kana_ni"},
+        {"label":"ぬ", "btnType":"s", "sound":"&.kana_nu"},
+        {"label":"ね", "btnType":"s", "sound":"&.kana_ne"},
+        {"label":"の", "btnType":"s", "sound":"&.kana_no"},
+        {"label":"は", "btnType":"s", "sound":"&.kana_ha"},
+        {"label":"ひ", "btnType":"s", "sound":"&.kana_hi"},
+        {"label":"ふ", "btnType":"s", "sound":"&.kana_hu"},
+        {"label":"へ", "btnType":"s", "sound":"&.kana_he"},
+        {"label":"ほ", "btnType":"s", "sound":"&.kana_ho"}
+    ],
+    [
+        {"label":"ま", "btnType":"s", "sound":"&.kana_ma"},
+        {"label":"み", "btnType":"s", "sound":"&.kana_mi"},
+        {"label":"む", "btnType":"s", "sound":"&.kana_mu"},
+        {"label":"め", "btnType":"s", "sound":"&.kana_me"},
+        {"label":"も", "btnType":"s", "sound":"&.kana_mo"},
+        {"label":"や", "btnType":"s", "sound":"&.kana_ya"},
+        {"label":"ゆ", "btnType":"s", "sound":"&.kana_yu"},
+        {"label":"よ", "btnType":"s", "sound":"&.kana_yo"},
+        {"label":"ら", "btnType":"s", "sound":"&.kana_ra"},
+        {"label":"り", "btnType":"s", "sound":"&.kana_ri"}
+    ],
+    [
+        {"label":"る", "btnType":"s", "sound":"&.kana_ru"},
+        {"label":"れ", "btnType":"s", "sound":"&.kana_re"},
+        {"label":"ろ", "btnType":"s", "sound":"&.kana_ro"},
+        {"label":"わ", "btnType":"s", "sound":"&.kana_wa"},
+        {"label":"ん", "btnType":"s", "sound":"&.kana_n"}
+    ],
+    [
+        {"label":"が", "btnType":"s", "sound":"&.kana_ga"},
+        {"label":"ぎ", "btnType":"s", "sound":"&.kana_gi"},
+        {"label":"ぐ", "btnType":"s", "sound":"&.kana_gu"},
+        {"label":"げ", "btnType":"s", "sound":"&.kana_ge"},
+        {"label":"ご", "btnType":"s", "sound":"&.kana_go"},
+        {"label":"ざ", "btnType":"s", "sound":"&.kana_za"},
+        {"label":"じ", "btnType":"s", "sound":"&.kana_zi"},
+        {"label":"ず", "btnType":"s", "sound":"&.kana_zu"},
+        {"label":"ぜ", "btnType":"s", "sound":"&.kana_ze"},
+        {"label":"ぞ", "btnType":"s", "sound":"&.kana_zo"}
+    ],
+    [
+        {"label":"だ", "btnType":"s", "sound":"&.kana_da"},
+        {"label":"で", "btnType":"s", "sound":"&.kana_de"},
+        {"label":"ど", "btnType":"s", "sound":"&.kana_do"},
+        {"label":"ば", "btnType":"s", "sound":"&.kana_ba"},
+        {"label":"び", "btnType":"s", "sound":"&.kana_bi"},
+        {"label":"ぶ", "btnType":"s", "sound":"&.kana_bu"},
+        {"label":"べ", "btnType":"s", "sound":"&.kana_be"},
+        {"label":"ぼ", "btnType":"s", "sound":"&.kana_bo"},
+        {"label":"ぱ", "btnType":"s", "sound":"&.kana_pa"},
+        {"label":"ぴ", "btnType":"s", "sound":"&.kana_pi"}
+    ],
+    [
+        {"label":"ぷ", "btnType":"s", "sound":"&.kana_pu"},
+        {"label":"ぺ", "btnType":"s", "sound":"&.kana_pe"},
+        {"label":"ぽ", "btnType":"s", "sound":"&.kana_po"}
+    ],
+    [
+        {"label":"OK", "btnType":"s", "sound":"&.ok"},
+        {"label":"GWAH", "btnType":"m", "sound":"&.gwah"},
+        {"label":"DESKA", "btnType":"m", "sound":"&.deska"}
+    ]
+]

@@ -35,52 +35,109 @@ author: joshxviii
     <div id="window_content">
         <div id="focus_out" show="false">
         <div id="settings_overlay">
-            <h2 translation="settings.general"></h2>
-            <div class="separator"></div>
-
-            <div class="catagory">
-                <h3 translation="settings.lang"></h3>
-                <select id="lang_select" onchange="updateLanguage(`${this.value}`)">
-                    <option value="en"      translation="en"></option>
-                    <option value="es"      translation="es"></option>
-                    <option value="de"      translation="de"></option>
-                    <option value="fr"      translation="fr"></option>
-                    <option value="ko"      translation="ko"></option>
-                    <option value="ja"      translation="ja"></option>
-                    <option value="zh_CN"   translation="zh_CN"></option>
-                </select>
+            <div id="settings_tabs">
+                <button type="button" class="settings_tab" data-tab="general" active="true" onclick="selectSettingsTab('general')"><span translation="settings.general"></span></button>
+                <button type="button" class="settings_tab" data-tab="audio" active="false" onclick="selectSettingsTab('audio')"><span translation="settings.audio"></span></button>
+                <button type="button" class="settings_tab" data-tab="apps" active="false" onclick="selectSettingsTab('apps')"><span translation="settings.apps"></span></button>
             </div>
 
-            <div class="catagory">
-                <h3 translation="settings.theme"></h3>
-                <select id="theme_select" onchange="updateTheme(`${this.value}`)">
-                    <option value="default" translation="settings.theme.default"></option>
-                    <option value="dark"    translation="settings.theme.dark"></option>
-                    <option value="pink"    translation="settings.theme.pink"></option>
-                    <option value="green"   translation="settings.theme.green"></option>
-                </select>
+            <div class="settings_panel" data-tab="general" active="true">
+                <div class="settings_grid">
+                    <div class="settings_card">
+                        <div class="settings_field">
+                            <h3 translation="settings.lang"></h3>
+                            <select id="lang_select" onchange="updateLanguage(`${this.value}`)">
+                                <option value="en"      translation="en"></option>
+                                <option value="es"      translation="es"></option>
+                                <option value="de"      translation="de"></option>
+                                <option value="fr"      translation="fr"></option>
+                                <option value="ko"      translation="ko"></option>
+                                <option value="ja"      translation="ja"></option>
+                                <option value="zh_CN"   translation="zh_CN"></option>
+                            </select>
+                        </div>
+                        <div class="settings_field">
+                            <h3 translation="settings.theme"></h3>
+                            <select id="theme_select" onchange="updateTheme(`${this.value}`)">
+                                <option value="default" translation="settings.theme.default"></option>
+                                <option value="dark"    translation="settings.theme.dark"></option>
+                                <option value="pink"    translation="settings.theme.pink"></option>
+                                <option value="green"   translation="settings.theme.green"></option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="settings_card settings_checks">
+                        <label translation="settings.anchor_window">
+                            <input type="checkbox" id="check_anchor_window" onchange="window.settings.set('anchor_window', this.checked);document.querySelectorAll('#title-bar .window_controls').forEach(el => el.setAttribute('hidden', this.checked));"/>
+                        </label>
+                        <label translation="settings.startup">
+                            <input type="checkbox" id="check_startup_run" onchange="window.settings.set('startup_run', this.checked)"/>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="settings_reset_bar">
+                    <p translation="settings.reset.description"></p>
+                    <button id="reset_settings" type="button"><span translation="settings.reset.button"></span></button>
+                </div>
             </div>
 
-            <div class="catagory">
-                
-                <label translation="settings.anchor_window">
-                    <input type="checkbox" id="check_anchor_window" onchange="window.settings.set('anchor_window', this.checked);document.querySelectorAll('#title-bar .window_controls').forEach(el => el.setAttribute('hidden', this.checked));"/>
-                </label>
+            <div class="settings_panel" data-tab="audio" active="false">
+                <div class="settings_grid">
+                    <div class="settings_card">
+                        <div class="settings_field">
+                            <h3 translation="settings.voice_language"></h3>
+                            <select id="voice_language" onchange="updateVoiceLanguage(`${this.value}`)">
+                                <option value="english"    translation="voice.language.english"></option>
+                                <option value="spanish"    translation="voice.language.spanish"></option>
+                                <option value="german"     translation="voice.language.german"></option>
+                                <option value="french"     translation="voice.language.french"></option>
+                                <option value="italian"    translation="voice.language.italian"></option>
+                                <option value="japanese"   translation="voice.language.japanese"></option>
+                                <option value="korean"     translation="voice.language.korean"></option>
+                                <option value="dutch"      translation="voice.language.dutch"></option>
+                                <option value="portuguese" translation="voice.language.portuguese"></option>
+                                <option value="russian"    translation="voice.language.russian"></option>
+                            </select>
+                        </div>
+                        <label translation="settings.hold_repeat">
+                            <input type="checkbox" id="check_hold_repeat" onchange="window.settings.set('hold_repeat', this.checked)"/>
+                        </label>
+                    </div>
 
-                <label translation="settings.startup">
-                    <input type="checkbox" id="check_startup_run" onchange="window.settings.set('startup_run', this.checked)"/>
-                </label>
+                    <div class="settings_card">
+                        <h3 translation="settings.audio.mode"></h3>
+                        <div class="rad_button_list">
+                            <label translation="settings.audio.mode.1">
+                                <input type="radio" id="config_1" name="audio_mode" value="0" checked>
+                            </label>
+                            <label translation="settings.audio.mode.2">
+                                <input type="radio" id="config_2" name="audio_mode" value="1">
+                            </label>
+                            <label translation="settings.audio.mode.3">
+                                <input type="radio" id="config_3" name="audio_mode" value="2">
+                            </label>
+                            <label translation="settings.audio.mode.4">
+                                <input type="radio" id="config_4" name="audio_mode" value="3">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
-                <label translation="settings.always_active">
-                    <input type="checkbox" id="check_always_active" onchange="window.settings.set('always_active', this.checked);document.querySelectorAll('#apps_table, #apps_toggle').forEach(el => el.setAttribute('disabled', this.checked))"/>
-                </label>
-
-                <label id="apps_toggle" translation="settings.apps.mode" disabled="false">
-                    <label class="toggle">
-                        <input type="checkbox" id="check_selected_active" onchange="window.settings.set('selected_active', this.checked);document.querySelectorAll(`[translation='settings.apps.active'], [translation='settings.apps.inactive']`).forEach(el => el.setAttribute('translation', this.checked?'settings.apps.active':'settings.apps.inactive'));document.getElementById('apps_tbody').setAttribute('inactive', !this.checked);"/>
-                        <span class="slider"></span>
+            <div class="settings_panel" data-tab="apps" active="false">
+                <div class="settings_apps_header">
+                    <label translation="settings.always_active">
+                        <input type="checkbox" id="check_always_active" onchange="window.settings.set('always_active', this.checked);document.querySelectorAll('#apps_table, #apps_toggle').forEach(el => el.setAttribute('disabled', this.checked))"/>
                     </label>
-                </label>
+                    <label id="apps_toggle" translation="settings.apps.mode" disabled="false">
+                        <label class="toggle">
+                            <input type="checkbox" id="check_selected_active" onchange="window.settings.set('selected_active', this.checked);document.querySelectorAll(`[translation='settings.apps.active'], [translation='settings.apps.inactive']`).forEach(el => el.setAttribute('translation', this.checked?'settings.apps.active':'settings.apps.inactive'));document.getElementById('apps_tbody').setAttribute('inactive', !this.checked);"/>
+                            <span class="slider"></span>
+                        </label>
+                    </label>
+                </div>
 
                 <table id="apps_table" disabled="false">
                     <thead style="justify-items: center;">
@@ -92,49 +149,6 @@ author: joshxviii
                     </thead>
                     <tbody id="apps_tbody"></tbody>
                 </table>
-            </div>
-
-            <h2 translation="settings.audio"></h2>
-            <div class="separator"></div>
-
-            <div class="catagory">
-                <h3 translation="settings.voice_language"></h3>
-                <select id="voice_language" onchange="updateVoiceLanguage(`${this.value}`)">
-                    <option value="english" translation="voice.language.english"></option>
-                    <option value="korean"  translation="voice.language.korean"></option>
-                </select>
-            </div>
-
-            <div class="catagory">
-                <h3 translation="settings.audio.mode"></h3>
-                <div class="rad_button_list">
-                    <label translation="settings.audio.mode.1">
-                        <input type="radio" id="config_1" name="audio_mode" value="0" checked>
-                    </label>
-
-                    <label translation="settings.audio.mode.2">
-                        <input type="radio" id="config_2" name="audio_mode" value="1">
-                    </label>
-
-                    <label translation="settings.audio.mode.3">
-                        <input type="radio" id="config_3" name="audio_mode" value="2">
-                    </label>
-
-                    <label translation="settings.audio.mode.4">
-                        <input type="radio" id="config_4" name="audiosmode" value="3">
-                    </label>
-                </div>
-
-                <label translation="settings.hold_repeat">
-                    <input type="checkbox" id="check_hold_repeat" onchange="window.settings.set('hold_repeat', this.checked)"/>
-                </label>
-            </div>
-
-            <h2 translation="settings.reset"></h2>
-            <div class="separator"></div>
-            <div class="catagory">
-                <p translation="settings.reset.description"></p>
-                <button id="reset_settings" type="button"><span translation="settings.reset.button"></span></button>
             </div>
 
             <div class="footer" title="GitHub" style="cursor: pointer;">

@@ -79,23 +79,25 @@ sudo apt install g++ libx11-dev libxtst-dev libevdev-dev pkg-config
 sudo usermod -aG input $USER
 ```
 
-Then log out and back in for the changes to take effect.
+Then log out and back in (or restart your computer) for the changes to take effect.
+
+> **Security Warning:** Adding your user to the `input` group grants read access to all input devices (`/dev/input/*`), including keyboards and mice. This means any application running as your user could potentially read keystrokes (including passwords). Only proceed if you understand and accept this risk. This permission is required for the application to capture global keyboard events on Wayland, as Wayland does not allow applications to listen to global input events by default for security reasons.
 
 ### Building:
 
-This app uses a child process `animalese-listener` to recieve global key inputs.
+This app uses a child process `animalese-listener` to receive global key inputs.
 These binaries have to be built before packing the rest of the app or running in developer mode.
 
 | ||
 |-|-|
-|Windows: |`npm run build:win-listner`  |
-|macOS:   |`npm run build:mac-listner`  |
-|Linux:   |`npm run build:linux-listner`|
+|Windows: |`npm run build:win-listener`  |
+|macOS:   |`npm run build:mac-listener`  |
+|Linux:   |`npm run build:linux-listener`|
 
 The binary output can be found in [/libs/key-listeners](./libs/key-listeners).<br/>
 After that you can run `npm run build` to build the final .exe/.dmg/.deb/.AppImage
 
-Alternatively you can just run `build:[your-os]` to build the listener and the app together:
+Alternatively you can just run `npm run build:[your-os]` to build the listener and the app together:
 
 | ||
 |-|-|
@@ -103,7 +105,7 @@ Alternatively you can just run `build:[your-os]` to build the listener and the a
 |macOS:   |`npm run build:mac`  |
 |Linux:   |`npm run build:linux`|
 
-The final .exe/.dmg/.deb/.AppImage can found in the [/exports](./exports) folder.
+The final .exe/.dmg/.deb/.AppImage can be found in the [/exports](./exports) folder.
 
 ### Run in dev mode:
 ```sh
