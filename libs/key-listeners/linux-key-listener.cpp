@@ -1,7 +1,6 @@
 #include <iostream>
 #include <cstdlib>
 #include <cstring>
-#include <cctype>
 #include <cerrno>
 #include <string>
 #include <csignal>
@@ -25,7 +24,7 @@ constexpr size_t nlongs(size_t bits) {
     return (bits + kBitsPerLong - 1) / kBitsPerLong;
 }
 
-inline bool testBit(int bit, const unsigned long* array) {
+inline bool testBit(size_t bit, const unsigned long* array) {
     return (array[bit / kBitsPerLong] & (1UL << (bit % kBitsPerLong))) != 0;
 }
 //#endregion
@@ -312,8 +311,9 @@ std::string getDeviceName(int fd) {
     return "Unknown";
 }
 
-// check if device is a real keyboard
-bool isKeyboard(int fd, const std::string& name) {
+// Check if device exposes keyboard capabilities (EV_KEY with core typing keys).
+// Avoids fragile name blacklists that can reject combo receivers (e.g. wireless keyboard+mouse dongles).
+bool isKeyboard(int fd) {
     unsigned long evBits[nlongs(EV_MAX + 1)] = {};
     if (ioctl(fd, EVIOCGBIT(0, sizeof(evBits)), evBits) < 0) return false;
     if (!testBit(EV_KEY, evBits)) return false;
@@ -321,35 +321,10 @@ bool isKeyboard(int fd, const std::string& name) {
     unsigned long keyBits[nlongs(KEY_MAX + 1)] = {};
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) < 0) return false;
 
-    // must have letter keys (check top row Q-P)
-    int letterCount = 0;
-    for (int k = KEY_Q; k <= KEY_P; k++) {
-        if (testBit(k, keyBits)) letterCount++;
-    }
-    if (letterCount < 8) return false;
-
-    // must have basic keys
-    if (!testBit(KEY_SPACE, keyBits)) return false;
-    if (!testBit(KEY_ENTER, keyBits)) return false;
-
-    // exclude non-keyboards by name
-    if (!name.empty()) {
-        std::string nameStr = name;
-        for (char& c : nameStr) {
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        }
-        if (nameStr.find("power") != std::string::npos ||
-            nameStr.find("button") != std::string::npos ||
-            nameStr.find("video") != std::string::npos ||
-            nameStr.find("mouse") != std::string::npos ||
-            nameStr.find("touchpad") != std::string::npos ||
-            nameStr.find("webcam") != std::string::npos ||
-            nameStr.find("consumer") != std::string::npos) {
-            return false;
-        }
-    }
-
-    return true;
+    return testBit(KEY_A, keyBits) &&
+           testBit(KEY_Z, keyBits) &&
+           testBit(KEY_SPACE, keyBits) &&
+           testBit(KEY_ENTER, keyBits);
 }
 
 // find all keyboard devices in /dev/input/
@@ -366,8 +341,8 @@ std::vector<KeyboardDevice> findAllKeyboards() {
         int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
 
-        std::string name = getDeviceName(fd);
-        if (isKeyboard(fd, name)) {
+        if (isKeyboard(fd)) {
+            std::string name = getDeviceName(fd);
             std::cerr << "Found keyboard: " << path << " (" << name << ")" << std::endl;
             result.push_back({fd, path, name});
         } else {
