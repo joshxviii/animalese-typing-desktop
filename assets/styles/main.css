@@ -11,7 +11,7 @@ author: joshxviii
     src: url('../fonts/Arial Rounded MT Bold Regular.ttf');
 }
 html, body {
-    font-family: "Arial Rounded Bold";
+    font-family: "Arial Rounded Bold", "Noto Sans CJK KR", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans", sans-serif;
     background-color: var(--main-bg-color);
     margin: 0;
     padding: 0;
@@ -193,7 +193,7 @@ div[show=false], div[show=false] text {
 input[type=button], button {
     background-color: var(--input-bg-color);
     color:var(--main-text-color);
-    font-family: "Arial Rounded Bold";
+    font-family: inherit;
     font-size: 14px;
     border: none;
     border-radius: 8px;
@@ -510,7 +510,7 @@ select {
     opacity: 40%;
     font-size: 14px;
     color: var(--main-text-color);
-    font-family: "Arial Rounded Bold";
+    font-family: inherit;
     appearance: none;
     border-style: none;
     border-radius: 6px;
@@ -539,7 +539,7 @@ input[type=text] {
     max-height: 18px;
     min-height: 18px;
     font-size: 16px;
-    font-family: "Arial Rounded Bold";
+    font-family: inherit;
     border: 0;
     outline: none !important;
 }
