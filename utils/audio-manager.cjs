@@ -2,6 +2,7 @@ const { Howl, Howler } = require('howler');// TODO: handle audio playback manual
 // handling it manually will allow me to change pitch without changing playback rate, which is not supported by howler.js
 const path = require('path');
 const { ipcRenderer } = require('electron');
+const { getVoiceSprite, getVoiceRandomPool } = require('./voice-sprites.cjs');
 
 let master_volume = ipcRenderer.sendSync('get-store-data-sync').volume;
 ipcRenderer.on('updated-volume', (_, value) => master_volume = value);
@@ -25,49 +26,6 @@ const activeChannels = {};// map of currently playing sounds on a given channel 
 const INTONATION_EPSILON = 1e-6;
 
 //#region Audio Sprite Maps
-// (60,000/2) / 150bpm = 200ms
-const voice_sprite = {
-    'a': [200 * 0,    200],
-    'b': [200 * 1,    200],
-    'c': [200 * 2,    200],
-    'd': [200 * 3,    200],
-    'e': [200 * 4,    200],
-    'f': [200 * 5,    200],
-    'g': [200 * 6,    200],
-    'h': [200 * 7,    200],
-    'i': [200 * 8,    200],
-    'j': [200 * 9,    200],
-    'k': [200 * 10,   200],
-    'l': [200 * 11,   200],
-    'm': [200 * 12,   200],
-    'n': [200 * 13,   200],
-    'o': [200 * 14,   200],
-    'p': [200 * 15,   200],
-    'q': [200 * 16,   200],
-    'r': [200 * 17,   200],
-    's': [200 * 18,   200],
-    't': [200 * 19,   200],
-    'u': [200 * 20,   200],
-    'v': [200 * 21,   200],
-    'w': [200 * 22,   200],
-    'x': [200 * 23,   200],
-    'y': [200 * 24,   200],
-    'z': [200 * 25,   200],
-    '1': [200 * 26,   200],
-    '2': [200 * 27,   200],
-    '3': [200 * 28,   200],
-    '4': [200 * 29,   200],
-    '5': [200 * 30,   200],
-    '6': [200 * 31,   200],
-    '7': [200 * 32,   200],
-    '8': [200 * 33,   200],
-    '9': [200 * 34,   200],
-    '0': [200 * 35,   200],
-    'ok':     [600 * 0 +200*36, 600],
-    'gwah':   [600 * 1 +200*36, 600],
-    'deska':  [600 * 2 +200*36, 600]
-}
-
 const sing = { 
     'nah': [2000 * 0,  2000],
     'me':  [2000 * 1,  2000],
@@ -125,8 +83,9 @@ function buildSoundBanks() {
 
     const bank = {};
     
+    const activeVoiceSprite = getVoiceSprite(voice_language);
     for (const voice of voiceTypes) {
-        bank[voice] = createAudioInstance(`voice/${voice_language}/${voice}`, voice_sprite);
+        bank[voice] = createAudioInstance(`voice/${voice_language}/${voice}`, activeVoiceSprite);
     }
 
     bank['inst'] = {}
@@ -142,9 +101,10 @@ function rebuildSoundBanks() {
         soundBanks = buildSoundBanks();
         return;
     }    
+    const activeVoiceSprite = getVoiceSprite(voice_language);
     for (const voice of voiceTypes) {
         soundBanks[voice]?.unload();
-        soundBanks[voice] = createAudioInstance(`voice/${voice_language}/${voice}`, voice_sprite);
+        soundBanks[voice] = createAudioInstance(`voice/${voice_language}/${voice}`, activeVoiceSprite);
     }
 }
 
@@ -227,8 +187,8 @@ function createAudioManager() {
         if (mode===2 && isVoice) path = 'sfx.default';
         if (mode===3 && !noRandom) {
             if (isVoice) { // play random animalese sound
-                const sounds = Object.assign(Object.keys(voice_sprite))
-                path = `&.${ sounds[Math.floor(Math.random() * 26)] }`;
+                const sounds = getVoiceRandomPool(voice_language);
+                path = `&.${sounds[Math.floor(Math.random() * sounds.length)]}`;
             }
             else if (isInstrument) { // play random note pitch
                 path = `%.${ Math.floor(Math.random() * 36) + 36 }`;
