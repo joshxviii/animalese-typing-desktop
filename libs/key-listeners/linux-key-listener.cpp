@@ -1,91 +1,251 @@
 #include <iostream>
 #include <cstdlib>
 #include <cstring>
+#include <cctype>
+#include <cerrno>
 #include <string>
 #include <csignal>
 #include <vector>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <linux/input.h>
-#include <libevdev/libevdev.h>
-#include <X11/Xlib.h>
-#include <X11/extensions/record.h>
 
 //#region Evdev to X11 Keycode Mapping
 // evdev keycodes are offset by 8 from X11 keycodes
 inline int evdevToX11Keycode(int evdevCode) {
     return evdevCode + 8;
 }
+
+constexpr size_t kBitsPerLong = sizeof(unsigned long) * 8;
+constexpr size_t nlongs(size_t bits) {
+    return (bits + kBitsPerLong - 1) / kBitsPerLong;
+}
+
+inline bool testBit(int bit, const unsigned long* array) {
+    return (array[bit / kBitsPerLong] & (1UL << (bit % kBitsPerLong))) != 0;
+}
+//#endregion
+
+//#region Dynamic X11 / XRecord ABI
+struct _XDisplay;
+using Display = _XDisplay;
+using XPointer = char*;
+using Status = int;
+using Bool = int;
+using XID = unsigned long;
+using XRecordContext = XID;
+using XRecordClientSpec = unsigned long;
+
+struct XRecordRange8 {
+    unsigned char first;
+    unsigned char last;
+};
+
+struct XRecordRange16 {
+    unsigned short first;
+    unsigned short last;
+};
+
+struct XRecordExtRange {
+    XRecordRange8 ext_major;
+    XRecordRange16 ext_minor;
+};
+
+struct XRecordRange {
+    XRecordRange8 core_requests;
+    XRecordRange8 core_replies;
+    XRecordExtRange ext_requests;
+    XRecordExtRange ext_replies;
+    XRecordRange8 delivered_events;
+    XRecordRange8 device_events;
+    XRecordRange8 errors;
+    Bool client_started;
+    Bool client_died;
+};
+
+struct XRecordInterceptData {
+    XID id_base;
+    unsigned long server_time;
+    unsigned long client_seq;
+    int category;
+    Bool client_swapped;
+    unsigned char* data;
+    unsigned long data_len;
+};
+
+using XRecordInterceptProc = void (*)(XPointer, XRecordInterceptData*);
+
+constexpr int kX11KeyPress = 2;
+constexpr int kX11KeyRelease = 3;
+constexpr unsigned int kX11ShiftMask = 1U << 0;
+constexpr unsigned int kX11ControlMask = 1U << 2;
+constexpr unsigned int kX11Mod1Mask = 1U << 3;
+constexpr int kXRecordFromServer = 0;
+constexpr XRecordClientSpec kXRecordAllClients = 3;
+
+struct X11Api {
+    void* libX11 = nullptr;
+    void* libXtst = nullptr;
+
+    Display* (*XOpenDisplay)(const char*) = nullptr;
+    int (*XCloseDisplay)(Display*) = nullptr;
+    int (*XFree)(void*) = nullptr;
+
+    Status (*XRecordQueryVersion)(Display*, int*, int*) = nullptr;
+    XRecordRange* (*XRecordAllocRange)() = nullptr;
+    XRecordContext (*XRecordCreateContext)(Display*, int, XRecordClientSpec*, int, XRecordRange**, int) = nullptr;
+    Status (*XRecordEnableContext)(Display*, XRecordContext, XRecordInterceptProc, XPointer) = nullptr;
+    Status (*XRecordDisableContext)(Display*, XRecordContext) = nullptr;
+    Status (*XRecordFreeContext)(Display*, XRecordContext) = nullptr;
+    void (*XRecordFreeData)(XRecordInterceptData*) = nullptr;
+
+    bool load() {
+        if (libX11 && libXtst) return true;
+
+        libX11 = dlopen("libX11.so.6", RTLD_LAZY);
+        if (!libX11) return false;
+
+        libXtst = dlopen("libXtst.so.6", RTLD_LAZY);
+        if (!libXtst) {
+            unload();
+            return false;
+        }
+
+        XOpenDisplay = reinterpret_cast<Display* (*)(const char*)>(dlsym(libX11, "XOpenDisplay"));
+        XCloseDisplay = reinterpret_cast<int (*)(Display*)>(dlsym(libX11, "XCloseDisplay"));
+        XFree = reinterpret_cast<int (*)(void*)>(dlsym(libX11, "XFree"));
+
+        XRecordQueryVersion = reinterpret_cast<Status (*)(Display*, int*, int*)>(dlsym(libXtst, "XRecordQueryVersion"));
+        XRecordAllocRange = reinterpret_cast<XRecordRange* (*)()>(dlsym(libXtst, "XRecordAllocRange"));
+        XRecordCreateContext = reinterpret_cast<XRecordContext (*)(Display*, int, XRecordClientSpec*, int, XRecordRange**, int)>(dlsym(libXtst, "XRecordCreateContext"));
+        XRecordEnableContext = reinterpret_cast<Status (*)(Display*, XRecordContext, XRecordInterceptProc, XPointer)>(dlsym(libXtst, "XRecordEnableContext"));
+        XRecordDisableContext = reinterpret_cast<Status (*)(Display*, XRecordContext)>(dlsym(libXtst, "XRecordDisableContext"));
+        XRecordFreeContext = reinterpret_cast<Status (*)(Display*, XRecordContext)>(dlsym(libXtst, "XRecordFreeContext"));
+        XRecordFreeData = reinterpret_cast<void (*)(XRecordInterceptData*)>(dlsym(libXtst, "XRecordFreeData"));
+
+        if (!XOpenDisplay || !XCloseDisplay || !XFree ||
+            !XRecordQueryVersion || !XRecordAllocRange || !XRecordCreateContext ||
+            !XRecordEnableContext || !XRecordDisableContext || !XRecordFreeContext ||
+            !XRecordFreeData) {
+            unload();
+            return false;
+        }
+        return true;
+    }
+
+    void unload() {
+        if (libXtst) {
+            dlclose(libXtst);
+            libXtst = nullptr;
+        }
+        if (libX11) {
+            dlclose(libX11);
+            libX11 = nullptr;
+        }
+        XOpenDisplay = nullptr;
+        XCloseDisplay = nullptr;
+        XFree = nullptr;
+        XRecordQueryVersion = nullptr;
+        XRecordAllocRange = nullptr;
+        XRecordCreateContext = nullptr;
+        XRecordEnableContext = nullptr;
+        XRecordDisableContext = nullptr;
+        XRecordFreeContext = nullptr;
+        XRecordFreeData = nullptr;
+    }
+
+    ~X11Api() {
+        unload();
+    }
+};
+
+X11Api x11;
 //#endregion
 
 //#region X11 Backend
-Display *dpy = nullptr;
+Display* dpy = nullptr;
 XRecordContext context = 0;
 volatile bool running = true;
 
-void x11Callback(XPointer, XRecordInterceptData *data) {
+void x11Callback(XPointer, XRecordInterceptData* data) {
     if (!running) {
-        if (data) XRecordFreeData(data);
-        return;
-    }
-    
-    if (!data || data->category != XRecordFromServer) {
-        if (data) XRecordFreeData(data);
+        if (data) x11.XRecordFreeData(data);
         return;
     }
 
-    unsigned char *d = reinterpret_cast<unsigned char*>(data->data);
-    int type = d[0];
-    if (type != KeyPress && type != KeyRelease) {
-        XRecordFreeData(data);
+    if (!data || data->category != kXRecordFromServer || !data->data || data->data_len < 8) {
+        if (data) x11.XRecordFreeData(data);
+        return;
+    }
+
+    unsigned char* d = data->data;
+    int type = d[0] & 0x7F;
+    if (type != kX11KeyPress && type != kX11KeyRelease) {
+        x11.XRecordFreeData(data);
         return;
     }
 
     int keycode = d[1];
-    unsigned int state = (d[28]) | (d[29] << 8) | (d[30] << 16) | (d[31] << 24);
-    bool shift = (state & ShiftMask) != 0;
-    bool ctrl = (state & ControlMask) != 0;
-    bool alt = (state & Mod1Mask) != 0;
+    unsigned int state = static_cast<unsigned int>(d[28]) | (static_cast<unsigned int>(d[29]) << 8);
+    bool shift = (state & kX11ShiftMask) != 0;
+    bool ctrl = (state & kX11ControlMask) != 0;
+    bool alt = (state & kX11Mod1Mask) != 0;
 
-    const char* t = (type == KeyPress) ? "keydown" : "keyup";
+    const char* t = (type == kX11KeyPress) ? "keydown" : "keyup";
     std::cout << "{\"type\":\"" << t << "\",\"keycode\":" << keycode
               << ",\"shift\":" << (shift ? "true" : "false")
               << ",\"ctrl\":" << (ctrl ? "true" : "false")
               << ",\"alt\":" << (alt ? "true" : "false")
               << "}" << std::endl;
 
-    XRecordFreeData(data);
+    x11.XRecordFreeData(data);
 }
 
 bool runX11Backend() {
-    dpy = XOpenDisplay(nullptr);
+    if (!x11.load()) {
+        std::cerr << "Failed to load libX11.so.6 / libXtst.so.6" << std::endl;
+        return false;
+    }
+
+    dpy = x11.XOpenDisplay(nullptr);
     if (!dpy) return false;
 
-    int major, minor;
-    if (!XRecordQueryVersion(dpy, &major, &minor)) { 
-        XCloseDisplay(dpy); 
-        return false; 
+    int major = 0, minor = 0;
+    if (!x11.XRecordQueryVersion(dpy, &major, &minor)) {
+        x11.XCloseDisplay(dpy);
+        dpy = nullptr;
+        return false;
     }
 
-    XRecordRange *range = XRecordAllocRange();
-    range->device_events.first = KeyPress;
-    range->device_events.last = KeyRelease;
+    XRecordRange* range = x11.XRecordAllocRange();
+    if (!range) {
+        x11.XCloseDisplay(dpy);
+        dpy = nullptr;
+        return false;
+    }
+    range->device_events.first = kX11KeyPress;
+    range->device_events.last = kX11KeyRelease;
 
-    XRecordClientSpec clients = XRecordAllClients;
-    context = XRecordCreateContext(dpy, 0, &clients, 1, &range, 1);
-    XFree(range);
-    if (!context) { 
-        XCloseDisplay(dpy); 
-        return false; 
+    XRecordClientSpec clients = kXRecordAllClients;
+    context = x11.XRecordCreateContext(dpy, 0, &clients, 1, &range, 1);
+    x11.XFree(range);
+    if (!context) {
+        x11.XCloseDisplay(dpy);
+        dpy = nullptr;
+        return false;
     }
 
-    XRecordEnableContext(dpy, context, x11Callback, nullptr);
+    x11.XRecordEnableContext(dpy, context, x11Callback, nullptr);
 
-    XRecordDisableContext(dpy, context);
-    XRecordFreeContext(dpy, context);
-    XCloseDisplay(dpy);
+    x11.XRecordDisableContext(dpy, context);
+    x11.XRecordFreeContext(dpy, context);
+    context = 0;
+    x11.XCloseDisplay(dpy);
+    dpy = nullptr;
     return true;
 }
 //#endregion
@@ -93,33 +253,46 @@ bool runX11Backend() {
 //#region Evdev Backend (Wayland/Universal)
 struct KeyboardDevice {
     int fd;
-    struct libevdev *dev;
     std::string path;
     std::string name;
 };
 
 std::vector<KeyboardDevice> keyboards;
 
+std::string getDeviceName(int fd) {
+    char nameBuf[256] = {};
+    if (ioctl(fd, EVIOCGNAME(sizeof(nameBuf) - 1), nameBuf) >= 0 && nameBuf[0] != '\0') {
+        return std::string(nameBuf);
+    }
+    return "Unknown";
+}
+
 // check if device is a real keyboard
-bool isKeyboard(struct libevdev *dev) {
-    if (!libevdev_has_event_type(dev, EV_KEY)) return false;
-    
+bool isKeyboard(int fd, const std::string& name) {
+    unsigned long evBits[nlongs(EV_MAX + 1)] = {};
+    if (ioctl(fd, EVIOCGBIT(0, sizeof(evBits)), evBits) < 0) return false;
+    if (!testBit(EV_KEY, evBits)) return false;
+
+    unsigned long keyBits[nlongs(KEY_MAX + 1)] = {};
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) < 0) return false;
+
     // must have letter keys (check top row Q-P)
     int letterCount = 0;
     for (int k = KEY_Q; k <= KEY_P; k++) {
-        if (libevdev_has_event_code(dev, EV_KEY, k)) letterCount++;
+        if (testBit(k, keyBits)) letterCount++;
     }
     if (letterCount < 8) return false;
-    
+
     // must have basic keys
-    if (!libevdev_has_event_code(dev, EV_KEY, KEY_SPACE)) return false;
-    if (!libevdev_has_event_code(dev, EV_KEY, KEY_ENTER)) return false;
-        
+    if (!testBit(KEY_SPACE, keyBits)) return false;
+    if (!testBit(KEY_ENTER, keyBits)) return false;
+
     // exclude non-keyboards by name
-    const char* name = libevdev_get_name(dev);
-    if (name) {
-        std::string nameStr(name);
-        for (char &c : nameStr) c = tolower(c);
+    if (!name.empty()) {
+        std::string nameStr = name;
+        for (char& c : nameStr) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
         if (nameStr.find("power") != std::string::npos ||
             nameStr.find("button") != std::string::npos ||
             nameStr.find("video") != std::string::npos ||
@@ -130,37 +303,29 @@ bool isKeyboard(struct libevdev *dev) {
             return false;
         }
     }
-    
+
     return true;
 }
 
 // find all keyboard devices in /dev/input/
 std::vector<KeyboardDevice> findAllKeyboards() {
     std::vector<KeyboardDevice> result;
-    DIR *dir = opendir("/dev/input");
+    DIR* dir = opendir("/dev/input");
     if (!dir) return result;
 
-    struct dirent *entry;
+    struct dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         if (strncmp(entry->d_name, "event", 5) != 0) continue;
 
         std::string path = std::string("/dev/input/") + entry->d_name;
-        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
 
-        struct libevdev *dev = nullptr;
-        if (libevdev_new_from_fd(fd, &dev) < 0) {
-            close(fd);
-            continue;
-        }
-
-        if (isKeyboard(dev)) {
-            const char* devName = libevdev_get_name(dev);
-            std::string name = devName ? devName : "Unknown";
+        std::string name = getDeviceName(fd);
+        if (isKeyboard(fd, name)) {
             std::cerr << "Found keyboard: " << path << " (" << name << ")" << std::endl;
-            result.push_back({fd, dev, path, name});
+            result.push_back({fd, path, name});
         } else {
-            libevdev_free(dev);
             close(fd);
         }
     }
@@ -171,7 +336,7 @@ std::vector<KeyboardDevice> findAllKeyboards() {
 
 bool runEvdevBackend() {
     keyboards = findAllKeyboards();
-    
+
     if (keyboards.empty()) {
         std::cerr << "No keyboard devices found. Make sure you have permission to read /dev/input/" << std::endl;
         return false;
@@ -184,6 +349,7 @@ bool runEvdevBackend() {
     for (size_t i = 0; i < keyboards.size(); i++) {
         fds[i].fd = keyboards[i].fd;
         fds[i].events = POLLIN;
+        fds[i].revents = 0;
     }
 
     // track modifier state (global across all keyboards)
@@ -200,51 +366,54 @@ bool runEvdevBackend() {
         for (size_t i = 0; i < keyboards.size(); i++) {
             if (!(fds[i].revents & POLLIN)) continue;
 
-            struct input_event ev;
-            int rc;
-            while ((rc = libevdev_next_event(keyboards[i].dev, 
-                    LIBEVDEV_READ_FLAG_NORMAL, &ev)) == LIBEVDEV_READ_STATUS_SUCCESS) {
-                
-                if (ev.type != EV_KEY) continue;
+            struct input_event events[64];
+            while (true) {
+                ssize_t bytes = read(keyboards[i].fd, events, sizeof(events));
+                if (bytes < 0) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (bytes < static_cast<ssize_t>(sizeof(struct input_event))) break;
 
-                // update modifier state
-                if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
-                    shift = (ev.value != 0);
-                }
-                if (ev.code == KEY_LEFTCTRL || ev.code == KEY_RIGHTCTRL) {
-                    ctrl = (ev.value != 0);
-                }
-                if (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) {
-                    alt = (ev.value != 0);
-                }
+                size_t count = static_cast<size_t>(bytes) / sizeof(struct input_event);
+                for (size_t j = 0; j < count; j++) {
+                    const struct input_event& ev = events[j];
+                    if (ev.type != EV_KEY) continue;
 
-                // ev.value: 0 = release, 1 = press, 2 = repeat
-                if (ev.value == 0 || ev.value == 1) {
-                    const char* t = (ev.value == 1) ? "keydown" : "keyup";
-                    int x11Keycode = evdevToX11Keycode(ev.code);
-                    
-                    std::cout << "{\"type\":\"" << t << "\",\"keycode\":" << x11Keycode
-                              << ",\"shift\":" << (shift ? "true" : "false")
-                              << ",\"ctrl\":" << (ctrl ? "true" : "false")
-                              << ",\"alt\":" << (alt ? "true" : "false")
-                              << "}" << std::endl;
+                    // update modifier state
+                    if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
+                        shift = (ev.value != 0);
+                    }
+                    if (ev.code == KEY_LEFTCTRL || ev.code == KEY_RIGHTCTRL) {
+                        ctrl = (ev.value != 0);
+                    }
+                    if (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) {
+                        alt = (ev.value != 0);
+                    }
+
+                    // ev.value: 0 = release, 1 = press, 2 = repeat
+                    if (ev.value == 0 || ev.value == 1) {
+                        const char* t = (ev.value == 1) ? "keydown" : "keyup";
+                        int x11Keycode = evdevToX11Keycode(ev.code);
+
+                        std::cout << "{\"type\":\"" << t << "\",\"keycode\":" << x11Keycode
+                                  << ",\"shift\":" << (shift ? "true" : "false")
+                                  << ",\"ctrl\":" << (ctrl ? "true" : "false")
+                                  << ",\"alt\":" << (alt ? "true" : "false")
+                                  << "}" << std::endl;
+                    }
                 }
-            }
-            
-            if (rc == LIBEVDEV_READ_STATUS_SYNC) {
-                while (libevdev_next_event(keyboards[i].dev, 
-                        LIBEVDEV_READ_FLAG_SYNC, &ev) == LIBEVDEV_READ_STATUS_SYNC) {}
             }
         }
     }
 
     // cleanup all keyboards
-    for (auto &kb : keyboards) {
-        libevdev_free(kb.dev);
+    for (auto& kb : keyboards) {
         close(kb.fd);
     }
     keyboards.clear();
-    
+
     return true;
 }
 //#endregion
@@ -252,12 +421,8 @@ bool runEvdevBackend() {
 //#region Signal Handling
 void signalHandler(int) {
     running = false;
-    if (context && dpy) {
-        XRecordDisableContext(dpy, context);
-    }
-    // cleanup keyboards on signal
-    for (auto &kb : keyboards) {
-        if (kb.dev) libevdev_grab(kb.dev, LIBEVDEV_UNGRAB);
+    if (context && dpy && x11.XRecordDisableContext) {
+        x11.XRecordDisableContext(dpy, context);
     }
 }
 //#endregion
@@ -266,26 +431,27 @@ void signalHandler(int) {
 bool isWaylandSession() {
     const char* waylandDisplay = std::getenv("WAYLAND_DISPLAY");
     const char* xdgSessionType = std::getenv("XDG_SESSION_TYPE");
-    
+
     // check if WAYLAND_DISPLAY is set
     if (waylandDisplay && strlen(waylandDisplay) > 0) {
         return true;
     }
-    
+
     // check XDG_SESSION_TYPE
     if (xdgSessionType && strcmp(xdgSessionType, "wayland") == 0) {
         return true;
     }
-    
+
     return false;
 }
 
 bool canUseX11() {
-    Display *testDpy = XOpenDisplay(nullptr);
+    if (!x11.load()) return false;
+    Display* testDpy = x11.XOpenDisplay(nullptr);
     if (testDpy) {
-        int major, minor;
-        bool hasRecord = XRecordQueryVersion(testDpy, &major, &minor);
-        XCloseDisplay(testDpy);
+        int major = 0, minor = 0;
+        bool hasRecord = x11.XRecordQueryVersion(testDpy, &major, &minor) != 0;
+        x11.XCloseDisplay(testDpy);
         return hasRecord;
     }
     return false;
@@ -306,7 +472,7 @@ int main(int argc, char* argv[]) {
 
     // determine backend strictly (no hybrid fallback)
     bool useEvdev;
-    
+
     if (forceX11) {
         std::cerr << "Backend: X11 (forced via --x11)" << std::endl;
         useEvdev = false;

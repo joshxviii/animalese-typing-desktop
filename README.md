@@ -56,21 +56,21 @@ npm install
 
 ### Linux Dependencies:
 
-Before building on Linux, install the required development libraries:
+Before building on Linux, make sure you have a C++17 compiler installed (no extra X11 or `libevdev` development headers are required — the listener uses Linux kernel `evdev` ioctls directly and loads X11/Xtst dynamically at runtime when running on X11):
 
 ```sh
-# Arch Linux 
-sudo pacman -S libx11 libxtst libevdev
+# Arch Linux
+sudo pacman -S gcc
 ```
 
 ```sh
 # Fedora / RHEL
-sudo dnf install gcc-c++ libX11-devel libXtst-devel libevdev-devel pkgconf-pkg-config
+sudo dnf install gcc-c++
 ```
 
 ```sh
 # Ubuntu / Debian
-sudo apt install g++ libx11-dev libxtst-dev libevdev-dev pkg-config
+sudo apt install g++
 ```
 
 **Wayland Support:** The Linux key listener supports both X11 and Wayland. For Wayland, the listener uses evdev which requires permission to read `/dev/input/`. Add your user to the `input` group:
