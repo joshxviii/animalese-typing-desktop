@@ -6,6 +6,12 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import { updateElectronApp } from 'update-electron-app';
+import keycodeToSound from './utils/keycode-to-sound.cjs';
+
+const isLinuxWayland = process.platform === 'linux' && (
+    Boolean(process.env.WAYLAND_DISPLAY) ||
+    process.env.XDG_SESSION_TYPE === 'wayland'
+);
 
 // fix Wayland color management issues on Linux
 if (process.platform === 'linux') {
@@ -51,6 +57,15 @@ function toggleVisibility(setVisible = null) { // focus the existing window if i
     }
 }
 
+function needsKeyListener() {
+    return !disabled || Boolean(fallbackDisableHotkey);
+}
+
+function syncKeyListenerState() {
+    if (needsKeyListener()) startKeyListener();
+    else stopKeyListener();
+}
+
 function setDisable(value = true) {
     value = muted ? true : preferences.get('always_active') ? false : value;
     if (tray) {
@@ -58,8 +73,8 @@ function setDisable(value = true) {
         tray.setToolTip(muted?'Animalese Typing: Disabled':'Animalese Typing');
     }
     if (disabled === value) return;
-    if (value) stopKeyListener(); else startKeyListener();
     disabled = value;
+    syncKeyListenerState();
 }
 
 if (!gotTheLock) app.quit(); // if another instance is already running then quit
@@ -165,11 +180,15 @@ ipcMain.on('get-app-info', (e) => {
 var bgwin = null;
 let bgwinReady = false;
 let pendingCapsLockSync = null;
+let linuxCapsLockState = null;
 var anchored = true;
 var remapwin = null;
 var tray = null;
 let muted = false;
 var disabled = muted || !preferences.get('always_active');
+let fallbackDisableHotkey = null;
+let fallbackHotkeyHeld = false;
+let fallbackHotkeyCode = null;
 let lastFocusedWindow = null;
 let focusedWindows = [];
 let windowMonitoringTimer = null;
@@ -437,12 +456,89 @@ function createTrayIcon() {
     });
 }
 
+function parseHotkey(hotkey) {
+    if (typeof hotkey !== 'string') return null;
+    let remaining = hotkey.trim();
+    if (!remaining) return null;
+
+    let ctrl = false;
+    let alt = false;
+    let shift = false;
+
+    const modPrefixes = [
+        ['commandorcontrol+', () => { ctrl = true; }],
+        ['cmdorctrl+', () => { ctrl = true; }],
+        ['control+', () => { ctrl = true; }],
+        ['ctrl+', () => { ctrl = true; }],
+        ['alt+', () => { alt = true; }],
+        ['shift+', () => { shift = true; }],
+    ];
+
+    let matchedPrefix = true;
+    while (matchedPrefix) {
+        matchedPrefix = false;
+        const lower = remaining.toLowerCase();
+        for (const [prefix, apply] of modPrefixes) {
+            if (lower.startsWith(prefix) && remaining.length > prefix.length) {
+                apply();
+                remaining = remaining.slice(prefix.length);
+                matchedPrefix = true;
+                break;
+            }
+        }
+    }
+
+    const key = remaining.trim().toLowerCase();
+    if (!key) return null;
+
+    const linuxMap = keycodeToSound.linux || {};
+    const keyExists = Object.values(linuxMap).some(
+        (def) => def && typeof def.key === 'string' && def.key.toLowerCase() === key
+    );
+    if (!keyExists) return null;
+
+    return { ctrl, alt, shift, key };
+}
+
+function matchesFallbackHotkey(event, platform) {
+    if (!fallbackDisableHotkey) return false;
+    const keyDef = keycodeToSound[platform]?.[event.keycode];
+    if (!keyDef || typeof keyDef.key !== 'string') return false;
+    return Boolean(event.ctrl) === fallbackDisableHotkey.ctrl &&
+           Boolean(event.alt) === fallbackDisableHotkey.alt &&
+           Boolean(event.shift) === fallbackDisableHotkey.shift &&
+           keyDef.key.toLowerCase() === fallbackDisableHotkey.key;
+}
+
 function updateDisableHotkey(hotkey) {
     globalShortcut.unregisterAll();
-    if(hotkey !== null) globalShortcut.register(hotkey, () => {// TODO: give warning to renderer when hotkey registration fails
-        toggleMuted();
-    });
-    updateTrayMenu()
+    fallbackDisableHotkey = null;
+    fallbackHotkeyHeld = false;
+    fallbackHotkeyCode = null;
+
+    if (hotkey !== null && typeof hotkey === 'string' && hotkey.trim().length > 0) {
+        let registered = false;
+        if (!isLinuxWayland) {
+            try {
+                registered = globalShortcut.register(hotkey, () => {
+                    toggleMuted();
+                });
+            } catch (err) {
+                console.warn('Failed to register global hotkey:', err.message);
+                registered = false;
+            }
+        }
+        if (!registered && process.platform === 'linux') {
+            fallbackDisableHotkey = parseHotkey(hotkey);
+            if (fallbackDisableHotkey) {
+                console.log('Using Linux listener fallback for disable_hotkey:', hotkey);
+            }
+        }
+    }
+    if (app.isReady()) {
+        syncKeyListenerState();
+    }
+    updateTrayMenu();
 }
 
 function toggleMuted() {
@@ -500,6 +596,8 @@ async function startKeyListener() {
     }
 
     //if (!keyListener) return;
+    fallbackHotkeyHeld = false;
+    fallbackHotkeyCode = null;
     const listener = spawn(listenerPath);
     keyListener = listener;
     listener.stdout.setEncoding('utf8');
@@ -530,9 +628,50 @@ async function startKeyListener() {
         }
 
         if (event.type === 'keydown' || event.type === 'keyup') {
-            if (platform === 'linux' && event.type === 'keydown' && event.keycode === 66 && !bgwinReady && pendingCapsLockSync !== null) {
-                pendingCapsLockSync = !pendingCapsLockSync;
+            if (platform === 'linux' && fallbackDisableHotkey) {
+                if (event.type === 'keyup' && fallbackHotkeyHeld && event.keycode === fallbackHotkeyCode) {
+                    fallbackHotkeyHeld = false;
+                    fallbackHotkeyCode = null;
+                } else if (event.type === 'keydown' && matchesFallbackHotkey(event, platform)) {
+                    const wasHeld = fallbackHotkeyHeld;
+                    const editorFocused = Boolean(bgwin && !bgwin.isDestroyed() && bgwin.isFocused());
+                    if (!wasHeld) {
+                        fallbackHotkeyHeld = true;
+                        fallbackHotkeyCode = event.keycode;
+                        toggleMuted();
+                        if (editorFocused && bgwin && !bgwin.isDestroyed()) {
+                            bgwin.webContents.send('keydown', {
+                                keycode: event.keycode,
+                                shiftKey: event.shift,
+                                ctrlKey: event.ctrl,
+                                altKey: event.alt,
+                                suppressAudio: true,
+                            });
+                        }
+                    }
+                    return;
+                }
             }
+            if (platform === 'linux' && event.type === 'keydown' && event.keycode === 66) {
+                if (linuxCapsLockState !== null) {
+                    linuxCapsLockState = !linuxCapsLockState;
+                }
+                if (disabled) {
+                    if (linuxCapsLockState !== null) {
+                        if (bgwin && !bgwin.isDestroyed() && bgwinReady) {
+                            bgwin.webContents.send('capslock-sync', linuxCapsLockState);
+                            pendingCapsLockSync = null;
+                        } else {
+                            pendingCapsLockSync = linuxCapsLockState;
+                        }
+                    }
+                    return;
+                }
+                if (!bgwinReady && pendingCapsLockSync !== null) {
+                    pendingCapsLockSync = !pendingCapsLockSync;
+                }
+            }
+            if (disabled) return;
             if (bgwin && !bgwin.isDestroyed()) {
                 bgwin.webContents.send(event.type, {
                     keycode: event.keycode,
@@ -542,6 +681,7 @@ async function startKeyListener() {
                 });
             }
         } else if (event.type === 'capslock' && typeof event.active === 'boolean') {
+            linuxCapsLockState = event.active;
             if (bgwin && !bgwin.isDestroyed() && bgwinReady) {
                 bgwin.webContents.send('capslock-sync', event.active);
                 pendingCapsLockSync = null;
@@ -610,10 +750,18 @@ async function startKeyListener() {
     });
     listener.on('exit', (code, signal) => {
         console.error('animalese-listener exited:', code, signal);
-        if (keyListener === listener) keyListener = null;
+        if (keyListener === listener) {
+            keyListener = null;
+            fallbackHotkeyHeld = false;
+            fallbackHotkeyCode = null;
+        }
     });
     listener.on('close', (code, signal) => {
-        if (keyListener === listener) keyListener = null;
+        if (keyListener === listener) {
+            keyListener = null;
+            fallbackHotkeyHeld = false;
+            fallbackHotkeyCode = null;
+        }
         if (platform === 'linux' && code !== 0 && code !== null && !signal && !errorReported) {
             dialog.showMessageBox({
                 type: 'error',
@@ -629,6 +777,9 @@ async function startKeyListener() {
 
 function stopKeyListener() {
     pendingCapsLockSync = null;
+    linuxCapsLockState = null;
+    fallbackHotkeyHeld = false;
+    fallbackHotkeyCode = null;
     if (keyListener) {
         keyListener.kill();
         keyListener = null;
@@ -638,8 +789,9 @@ function stopKeyListener() {
 app.on('ready', () => {
     setupMainWin();
     createTrayIcon();
+    updateDisableHotkey(preferences.get('disable_hotkey'));
     updateWindowMonitoring({ force: true });
-    if (!disabled) startKeyListener();
+    syncKeyListenerState();
     if (process.platform === 'darwin') app.dock.hide();
     bgwin.hide();
 
@@ -648,11 +800,9 @@ app.on('ready', () => {
         stopKeyListener();
     });
     powerMonitor.on('resume', () => {
-        if (!disabled) startKeyListener();
+        syncKeyListenerState();
         updateWindowMonitoring({ force: true });
     });
-
-    updateDisableHotkey(preferences.get('disable_hotkey'));
     if(!isDev) updateElectronApp();
 });
 
