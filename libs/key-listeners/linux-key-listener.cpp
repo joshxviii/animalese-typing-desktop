@@ -12,6 +12,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <poll.h>
+#include <cstddef>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
 
@@ -33,6 +35,7 @@ inline bool testBit(size_t bit, const unsigned long* array) {
 // X11 keycodes are 8-bit values in [8, 255], corresponding to evdev codes [0, 247].
 // Filtering to [1, 247] also excludes BTN_* mouse/gamepad codes (>= 0x100) on combo devices.
 constexpr uint16_t kMaxKeyboardEvdevCode = 247;
+static_assert(kMaxKeyboardEvdevCode <= KEY_MAX, "kMaxKeyboardEvdevCode exceeds KEY_MAX");
 
 inline bool isModifierOrLockKey(uint16_t code) {
     switch (code) {
@@ -414,6 +417,46 @@ bool isKeyboard(int fd) {
            testBit(KEY_ENTER, keyBits);
 }
 
+bool tryOpenKeyboard(const std::string& path, std::vector<KeyboardDevice>& kbs) {
+    for (const auto& existing : kbs) {
+        if (existing.path == path) {
+            return false;
+        }
+    }
+
+    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+
+    if (!isKeyboard(fd)) {
+        close(fd);
+        return false;
+    }
+
+    std::string name = getDeviceName(fd);
+    std::cerr << "Found keyboard: " << path << " (" << name << ")" << std::endl;
+    KeyboardDevice kb{fd, path, name, {}};
+    syncInitialKeyState(kb);
+    kbs.push_back(std::move(kb));
+    return true;
+}
+
+void removeKeyboardAt(size_t idx, std::vector<KeyboardDevice>& kbs) {
+    if (idx >= kbs.size()) return;
+
+    std::vector<uint16_t> heldKeys(kbs[idx].pressedKeys.begin(), kbs[idx].pressedKeys.end());
+    std::cerr << "Keyboard disconnected: " << kbs[idx].path << " (" << kbs[idx].name << ")" << std::endl;
+    close(kbs[idx].fd);
+    kbs.erase(kbs.begin() + static_cast<std::ptrdiff_t>(idx));
+
+    if (!heldKeys.empty()) {
+        bool shift = false, ctrl = false, alt = false;
+        computeModifiers(kbs, shift, ctrl, alt);
+        for (uint16_t code : heldKeys) {
+            emitKeyEvent("keyup", evdevToX11Keycode(code), shift, ctrl, alt);
+        }
+    }
+}
+
 // find all keyboard devices in /dev/input/
 std::vector<KeyboardDevice> findAllKeyboards() {
     std::vector<KeyboardDevice> result;
@@ -423,24 +466,70 @@ std::vector<KeyboardDevice> findAllKeyboards() {
     struct dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         if (strncmp(entry->d_name, "event", 5) != 0) continue;
-
         std::string path = std::string("/dev/input/") + entry->d_name;
-        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-
-        if (isKeyboard(fd)) {
-            std::string name = getDeviceName(fd);
-            std::cerr << "Found keyboard: " << path << " (" << name << ")" << std::endl;
-            KeyboardDevice kb{fd, path, name, {}};
-            syncInitialKeyState(kb);
-            result.push_back(std::move(kb));
-        } else {
-            close(fd);
-        }
+        tryOpenKeyboard(path, result);
     }
 
     closedir(dir);
     return result;
+}
+
+bool drainInotify(int inotifyFd, std::vector<KeyboardDevice>& kbs) {
+    bool changed = false;
+    alignas(struct inotify_event) char buf[4096];
+
+    while (true) {
+        ssize_t bytes = read(inotifyFd, buf, sizeof(buf));
+        if (bytes < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (bytes == 0) break;
+
+        size_t offset = 0;
+        const size_t total = static_cast<size_t>(bytes);
+        while (offset + sizeof(struct inotify_event) <= total) {
+            const auto* ev = reinterpret_cast<const struct inotify_event*>(buf + offset);
+            const size_t step = sizeof(struct inotify_event) + ev->len;
+            if (step > total - offset) break;
+            offset += step;
+
+            if (ev->len == 0) continue;
+
+            size_t nameLen = strnlen(ev->name, ev->len);
+            std::string name(ev->name, nameLen);
+            if (name.rfind("event", 0) != 0) continue;
+
+            std::string fullPath = "/dev/input/" + name;
+            if (ev->mask & (IN_CREATE | IN_ATTRIB)) {
+                if (tryOpenKeyboard(fullPath, kbs)) {
+                    changed = true;
+                }
+            } else if (ev->mask & IN_DELETE) {
+                for (size_t i = 0; i < kbs.size(); i++) {
+                    if (kbs[i].path == fullPath) {
+                        removeKeyboardAt(i, kbs);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    return changed;
+}
+
+void rebuildPollFds(const std::vector<KeyboardDevice>& kbs, int inotifyFd, std::vector<struct pollfd>& fds) {
+    fds.clear();
+    fds.reserve(kbs.size() + (inotifyFd >= 0 ? 1 : 0));
+    for (const auto& kb : kbs) {
+        fds.push_back({kb.fd, POLLIN, 0});
+    }
+    if (inotifyFd >= 0) {
+        fds.push_back({inotifyFd, POLLIN, 0});
+    }
 }
 
 bool runEvdevBackend() {
@@ -453,32 +542,61 @@ bool runEvdevBackend() {
 
     std::cerr << "Listening on " << keyboards.size() << " keyboard(s)" << std::endl;
 
-    // setup poll for all keyboards
-    std::vector<struct pollfd> fds(keyboards.size());
-    for (size_t i = 0; i < keyboards.size(); i++) {
-        fds[i].fd = keyboards[i].fd;
-        fds[i].events = POLLIN;
-        fds[i].revents = 0;
+    int inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (inotifyFd >= 0) {
+        if (inotify_add_watch(inotifyFd, "/dev/input", IN_CREATE | IN_ATTRIB | IN_DELETE) < 0) {
+            close(inotifyFd);
+            inotifyFd = -1;
+        }
     }
 
+    std::vector<struct pollfd> fds;
+    bool fdsDirty = true;
+
     while (running) {
+        if (fdsDirty) {
+            rebuildPollFds(keyboards, inotifyFd, fds);
+            fdsDirty = false;
+        }
+        if (fds.empty()) break;
+
         int ret = poll(fds.data(), fds.size(), 100); // 100ms timeout
         if (ret < 0) {
             if (errno == EINTR) continue;
             break;
         }
-        if (ret == 0) continue; // timeout
+        if (ret == 0) {
+            // Periodically reconcile any held keys against kernel state in case of missed releases.
+            for (auto& kb : keyboards) {
+                if (!kb.pressedKeys.empty()) {
+                    reconcileStuckKeys(kb, keyboards);
+                }
+            }
+            continue;
+        }
 
-        for (size_t i = 0; i < keyboards.size(); i++) {
-            if (!(fds[i].revents & POLLIN)) continue;
+        const size_t kbCount = keyboards.size();
+        std::vector<size_t> disconnected;
+
+        for (size_t i = 0; i < kbCount; i++) {
+            const short revents = fds[i].revents;
+            if (revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                disconnected.push_back(i);
+                continue;
+            }
+            if (!(revents & POLLIN)) continue;
 
             bool hadKeyActivity = false;
+            bool deviceLost = false;
             struct input_event events[64];
             while (true) {
                 ssize_t bytes = read(keyboards[i].fd, events, sizeof(events));
                 if (bytes < 0) {
                     if (errno == EAGAIN || errno == EWOULDBLOCK) break;
                     if (errno == EINTR) continue;
+                    if (errno == ENODEV || errno == EIO) {
+                        deviceLost = true;
+                    }
                     break;
                 }
                 if (bytes < static_cast<ssize_t>(sizeof(struct input_event))) break;
@@ -486,6 +604,10 @@ bool runEvdevBackend() {
                 size_t count = static_cast<size_t>(bytes) / sizeof(struct input_event);
                 for (size_t j = 0; j < count; j++) {
                     const struct input_event& ev = events[j];
+                    if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+                        hadKeyActivity = true;
+                        continue;
+                    }
                     if (ev.type != EV_KEY) continue;
                     if (ev.code == 0 || ev.code > kMaxKeyboardEvdevCode) continue;
 
@@ -513,10 +635,36 @@ bool runEvdevBackend() {
                 }
             }
 
-            if (hadKeyActivity) {
+            if (deviceLost) {
+                disconnected.push_back(i);
+            } else if (hadKeyActivity) {
                 reconcileStuckKeys(keyboards[i], keyboards);
             }
         }
+
+        // Handle inotify events using snapshot index before mutating keyboards
+        bool inotifyReady = (inotifyFd >= 0 && fds.size() > kbCount && (fds[kbCount].revents & POLLIN));
+        bool inotifyError = (inotifyFd >= 0 && fds.size() > kbCount && (fds[kbCount].revents & (POLLERR | POLLHUP | POLLNVAL)));
+
+        // Remove disconnected keyboards in reverse index order
+        for (auto it = disconnected.rbegin(); it != disconnected.rend(); ++it) {
+            removeKeyboardAt(*it, keyboards);
+            fdsDirty = true;
+        }
+
+        if (inotifyError) {
+            close(inotifyFd);
+            inotifyFd = -1;
+            fdsDirty = true;
+        } else if (inotifyReady) {
+            if (drainInotify(inotifyFd, keyboards)) {
+                fdsDirty = true;
+            }
+        }
+    }
+
+    if (inotifyFd >= 0) {
+        close(inotifyFd);
     }
 
     // cleanup all keyboards
