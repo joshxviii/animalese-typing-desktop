@@ -1,5 +1,6 @@
 import net from 'net';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 
@@ -29,17 +30,100 @@ function execFileAsync(command, args, timeoutMs = QUERY_TIMEOUT_MS) {
     });
 }
 
-function makeOwnerResult(name, pid = 0) {
-    if (typeof name !== 'string') return null;
-    const trimmed = name.trim();
-    if (!trimmed) return null;
+let desktopDisplayNameMap = null;
+
+function getDesktopDisplayNameMap() {
+    if (desktopDisplayNameMap) return desktopDisplayNameMap;
+    desktopDisplayNameMap = new Map();
+
+    const dirs = [
+        '/usr/share/applications',
+        '/usr/local/share/applications',
+        '/var/lib/flatpak/exports/share/applications',
+        path.join(os.homedir(), '.local/share/applications'),
+        path.join(os.homedir(), '.local/share/flatpak/exports/share/applications'),
+    ];
+
+    for (const dir of dirs) {
+        let entries;
+        try {
+            entries = fs.readdirSync(dir);
+        } catch (_) {
+            continue;
+        }
+        for (const file of entries) {
+            if (!file.endsWith('.desktop')) continue;
+            const base = file.slice(0, -8).toLowerCase();
+            try {
+                const content = fs.readFileSync(path.join(dir, file), 'utf8');
+                let inEntry = false;
+                let displayName = null;
+                let wmClass = null;
+                for (const rawLine of content.split('\n')) {
+                    const line = rawLine.trim();
+                    if (line === '[Desktop Entry]') {
+                        inEntry = true;
+                        continue;
+                    }
+                    if (inEntry && line.startsWith('[')) break;
+                    if (!inEntry) continue;
+                    if (!displayName && line.startsWith('Name=')) {
+                        displayName = line.slice(5).trim();
+                    } else if (!wmClass && line.startsWith('StartupWMClass=')) {
+                        wmClass = line.slice(15).trim().toLowerCase();
+                    }
+                    if (displayName && wmClass) break;
+                }
+                if (displayName) {
+                    if (!desktopDisplayNameMap.has(base)) desktopDisplayNameMap.set(base, displayName);
+                    const tail = base.split('.').pop();
+                    if (tail && !desktopDisplayNameMap.has(tail)) desktopDisplayNameMap.set(tail, displayName);
+                    if (wmClass && !desktopDisplayNameMap.has(wmClass)) desktopDisplayNameMap.set(wmClass, displayName);
+                }
+            } catch (_) {
+                // Ignore unreadable .desktop files
+            }
+        }
+    }
+
+    return desktopDisplayNameMap;
+}
+
+function resolveDisplayAppName(rawName) {
+    if (typeof rawName !== 'string') return '';
+    const trimmed = rawName.trim();
+    if (!trimmed) return '';
+    const map = getDesktopDisplayNameMap();
+    const lower = trimmed.toLowerCase();
+    const tail = lower.includes('.') ? lower.split('.').pop() : lower;
+    return map.get(lower) || map.get(tail) || (trimmed.includes('.') ? trimmed.split('.').pop() : trimmed);
+}
+
+function makeOwnerResult(name, pid = 0, openWindows = null) {
+    const resolved = resolveDisplayAppName(name);
+    if (!resolved) return null;
     const numericPid = typeof pid === 'number' && Number.isFinite(pid) && pid >= 0 ? Math.trunc(pid) : 0;
-    return {
+    const result = {
         owner: {
-            name: trimmed,
+            name: resolved,
             processId: numericPid,
         },
     };
+    if (Array.isArray(openWindows) && openWindows.length > 0) {
+        const seen = new Set();
+        const resolvedOpen = [];
+        for (const raw of openWindows) {
+            const label = resolveDisplayAppName(raw);
+            if (label && !seen.has(label)) {
+                seen.add(label);
+                resolvedOpen.push(label);
+            }
+        }
+        if (resolvedOpen.length > 0) {
+            result.openWindows = resolvedOpen;
+        }
+    }
+    return result;
 }
 
 function resolveHyprlandSocketPath(env = process.env) {
@@ -181,7 +265,20 @@ function querySwayActiveWindow(socketPath) {
                     focused.window_properties?.instance ||
                     focused.name ||
                     '';
-                finish(makeOwnerResult(appName, focused.pid));
+                const openWindows = [];
+                const collectSwayNodes = (node) => {
+                    if (!node || typeof node !== 'object') return;
+                    if ((node.type === 'con' || node.type === 'floating_con') &&
+                        (node.app_id || node.window_properties?.class || node.window_properties?.instance)) {
+                        openWindows.push(
+                            node.app_id || node.window_properties?.class || node.window_properties?.instance
+                        );
+                    }
+                    if (Array.isArray(node.nodes)) node.nodes.forEach(collectSwayNodes);
+                    if (Array.isArray(node.floating_nodes)) node.floating_nodes.forEach(collectSwayNodes);
+                };
+                collectSwayNodes(tree);
+                finish(makeOwnerResult(appName, focused.pid, openWindows));
             } catch (_) {
                 finish(null);
             }
@@ -376,8 +473,45 @@ function hasExecutableOnPath(binaryName, env = process.env) {
     });
 }
 
+function createLswtGetter() {
+    let lswtMissing = false;
+
+    return async () => {
+        if (lswtMissing) return null;
+        const res = await execFileAsync('lswt', ['-j']);
+        if (!res.ok) {
+            if (res.code === 'ENOENT') lswtMissing = true;
+            return null;
+        }
+        try {
+            const parsed = JSON.parse(res.stdout);
+            const toplevels = Array.isArray(parsed) ? parsed : parsed?.toplevels;
+            if (!Array.isArray(toplevels)) return null;
+            const openWindows = toplevels
+                .map((t) => t?.['app-id'] || t?.app_id || t?.title)
+                .filter(Boolean);
+            const active = toplevels.find((t) => t && t.activated === true);
+            const name = active?.['app-id'] || active?.app_id || active?.title;
+            return makeOwnerResult(name, 0, openWindows);
+        } catch (_) {
+            return null;
+        }
+    };
+}
+
+export function isGnomeWayland(env = process.env) {
+    const isWayland = Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === 'wayland';
+    const desktop = (env.XDG_CURRENT_DESKTOP || '').toLowerCase();
+    return isWayland && desktop.includes('gnome');
+}
+
 export function createLinuxFocusedWindowGetter(env = process.env) {
     const isWayland = Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === 'wayland';
+
+    // GNOME Wayland does not expose native active-window introspection
+    if (isGnomeWayland(env)) {
+        return null;
+    }
 
     // 1. Hyprland IPC
     const hyprSocket = resolveHyprlandSocketPath(env);
@@ -415,7 +549,12 @@ export function createLinuxFocusedWindowGetter(env = process.env) {
         return createKdotoolGetter();
     }
 
-    // 5. X11 via xprop (only if xprop is present on PATH)
+    // 5. Generic wlroots Wayland compositors via lswt
+    if (isWayland && hasExecutableOnPath('lswt', env)) {
+        return createLswtGetter();
+    }
+
+    // 6. X11 via xprop (only if xprop is present on PATH)
     if (!isWayland && env.DISPLAY && hasExecutableOnPath('xprop', env)) {
         return createX11Getter();
     }

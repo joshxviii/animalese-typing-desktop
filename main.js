@@ -28,9 +28,11 @@ const __dirname = dirname(__filename);
 
 // Conditionally load active-window monitoring (Linux IPC/X11 or @deepfocus/get-windows)
 let getFocusedWindow = null;
+let isGnomeWaylandSession = false;
 if (process.platform === 'linux') {
     try {
-        const { createLinuxFocusedWindowGetter } = await import('./utils/linux-active-window.mjs');
+        const { createLinuxFocusedWindowGetter, isGnomeWayland } = await import('./utils/linux-active-window.mjs');
+        isGnomeWaylandSession = isGnomeWayland();
         getFocusedWindow = createLinuxFocusedWindowGetter();
     } catch (error) {
         console.warn('Linux window monitoring not available:', error.message);
@@ -180,7 +182,9 @@ ipcMain.on('get-app-info', (e) => {
     e.returnValue = {
         version: app.getVersion(),
         name: app.getName(),
-        platform: process.platform
+        platform: process.platform,
+        activeWindowSupported: Boolean(getFocusedWindow),
+        isGnomeWayland: isGnomeWaylandSession,
     }
 });
 
@@ -261,6 +265,19 @@ async function monitorFocusedWindow() {
         const focusedWindow = await getFocusedWindow();
         if (!shouldMonitorFocusedWindow()) return;
 
+        if (Array.isArray(focusedWindow?.openWindows) && focusedWindow.openWindows.length > 0) {
+            let listChanged = false;
+            for (const appName of focusedWindow.openWindows) {
+                if (appName && !focusedWindows.includes(appName)) {
+                    focusedWindows.push(appName);
+                    listChanged = true;
+                }
+            }
+            if (listChanged) {
+                bgwin?.webContents?.send('focused-window-changed', focusedWindows);
+            }
+        }
+
         if (!focusedWindow?.owner?.name) return;// return early if invalid window
 
         const winName = focusedWindow.owner.name
@@ -275,7 +292,7 @@ async function monitorFocusedWindow() {
         lastFocusedWindow = focusedWindow;
         if (!focusedWindows.includes(winName)) {
             focusedWindows.push(winName);
-            if (focusedWindows.length > 8) focusedWindows.shift();
+            if (focusedWindows.length > 20) focusedWindows.shift();
             bgwin?.webContents?.send('focused-window-changed', focusedWindows);
         }
     } catch (error) {
