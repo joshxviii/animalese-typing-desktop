@@ -208,9 +208,20 @@ function selectVoiceType(type) {
 
 //#region Focused Windows
 function updatedFocusedWindows(activeWindows = []) {
-    const enabledApps = preferences.get('selected_apps');
     const tableBody = document.getElementById('apps_tbody');
     tableBody.innerHTML = '';
+
+    if (window.api.getAppInfo().isGnomeWayland) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.style.cssText = 'font-size: 11px; opacity: 0.75; text-align: center; padding: 12px 8px;';
+        cell.textContent = 'Active window detection is incompatible with GNOME Wayland.';
+        row.appendChild(cell);
+        tableBody.appendChild(row);
+        return;
+    }
+
+    const enabledApps = preferences.get('selected_apps');
     [...new Set([...enabledApps, ...activeWindows])].forEach(appName => {
         if (appName !== undefined) {
             const row = document.createElement('tr');

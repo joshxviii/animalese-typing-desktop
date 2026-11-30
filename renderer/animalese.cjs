@@ -98,6 +98,7 @@ function handleSpeicalCommand(command) {
 window.api.onKeyDown( (keyInfo) => {
     const { keycode, isCapsLock, isShiftDown, finalSound } = keyInfo;
 
+    if (keyInfo.suppressAudio) return;
     const keyAsHotkey = getKeyAsHotkey(keyInfo);
     if (preferences.get('disable_hotkey') === keyAsHotkey) return;// if this key is used to disable the app, do not play anything
 

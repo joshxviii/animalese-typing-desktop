@@ -33,7 +33,8 @@ function getKeyInfo(e) {// parse keyInfo from keyup/down event
         altSound,
         finalSound,
         defaultSound,
-        isCapsLock: isCapsLockActive()
+        isCapsLock: isCapsLockActive(),
+        suppressAudio: Boolean(e.suppressAudio)
     };
 }
 
